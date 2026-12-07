@@ -16,7 +16,7 @@ slow adventure through layers of a dream, from not knowing where you are to a ha
 | `app/prompt.py` | the storyteller's system prompt and examples (one JSON answer per turn), and `DIRECT`, the director's instructions for the quiet minute |
 | `app/schema.py` | JSON schemas for a turn and a direction, and the parsers that keep the model to what is really there |
 | `app/story.py` | the session: facts, scene, quest, wants, layer, destination, departed beings; `apply` (a turn) and `apply_direction` (a quiet minute); `summary` (what the model sees) |
-| `app/vocab.py` | kinds, actions (`ACTIONS`), layers (`ARC`, `TRIALS`, `ARC_WORDS`) |
+| `app/vocab.py` | kinds, actions (`ACTIONS`), layers (`ARC`, `TRIALS`, `ARC_WORDS`, `ARC_READY`) and their pace (`LAYER_PACE`, `LAYER_LONG`, `LAYER_MAX`) |
 | `app/lexicon.py` | reading the player's own words: names, places, travel, effects |
 | `app/main.py` | `/turn` (streamed), `/direct`, continuity helpers (`_named`, `_coming_along`) |
 
@@ -37,9 +37,8 @@ second quest (or a long look back). A small model tends to keep the layer it was
 pace is spelled out (`vocab.LAYER_PACE`, `LAYER_LONG`, `LAYER_MAX`): after three answers the
 dream state names where the dream can go on (`Session.onward`), after eight it asks for the
 move, and after twelve the dream moves on by itself. The direction's JSON schema lists only the
-layers the dream may be in next and the ids really in the dream, so the model cannot name
-anything else.
-There is no turn or time limit: a layer lasts as long as the story needs.
+layers the dream may be in next and the ids really in the dream, so the model names only
+what is there. Within those bounds a layer lasts as long as the story needs.
 
 ## Craft rules
 
@@ -54,7 +53,7 @@ There is no turn or time limit: a layer lasts as long as the story needs.
 ## Changing things
 
 - A new action: `vocab.ACTIONS`, the `DIRECT` text, and the page (`life.js`, `world.js`). The parser drops unknown actions and ids.
-- A new layer: `vocab.ARC` and `ARC_WORDS`, `_may_go`, the page's `ARC_CLARITY` and `LOOKS`.
+- A new layer: `vocab.ARC`, `ARC_WORDS` and `ARC_READY`, `_may_go`, the page's `ARC_CLARITY` and `LOOKS`.
 - Tests: `services/director/tests` (a `FakeLLM` scripts the model; `Session` methods are tested directly). The GPU-free demo (`dev/fakes.py`) plays a scripted director.
 
 ## Sources
