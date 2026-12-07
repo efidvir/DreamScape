@@ -43,7 +43,7 @@ services:
     environment:
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
       LLM_MODEL: ${LLM_MODEL:-gemma4:e4b}
-      LLM_NUM_CTX: ${LLM_NUM_CTX:-4096}
+      LLM_NUM_CTX: ${LLM_NUM_CTX:-8192}
       LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.8}
       LLM_NUM_THREAD: ${LLM_NUM_THREAD:-0}
       DATA_DIR: /data/sessions

@@ -54,6 +54,17 @@ function layout(where, kind, i, n, r, heightAt, size = 'medium') {
 }
 
 const SIZE_DIST = { large: 4.5, huge: 9 };
+// Where the sun or moon stands for each time of day (towards the far side, so its glitter
+// path on water lies in view).
+const SUN = { night: [0.18, 0.3, -0.94], dawn: [-0.26, 0.13, -0.96], day: [0.15, 0.55, -0.82], dusk: [0.3, 0.11, -0.95] };
+const _sun = new THREE.Vector3();
+// How clear the dream may get in each of its layers (see the director's vocab.ARC): hazy
+// while nothing is known, clear in the white void and at the waking.
+const ARC_CLARITY = { induction: 0.08, optical: 0.2, doubles: 0.3, dollhouse: 0.3, blackout: 0.18, labyrinth: 0.26,
+  whitespace: 0.72, retrospect: 0.6, awakening: 0.86 };
+// The layers that change how the whole dream looks.
+const LOOKS = new Set(['doubles', 'dollhouse', 'blackout', 'whitespace', 'retrospect', 'awakening']);
+const WHITE = new THREE.Color('#f4f6fb'), GOLD = new THREE.Color('#ffd9a8'), GOLD2 = new THREE.Color('#fff0d6');
 const MIN_DIST = { castle: 16, house: 8, portal: 6, dragon: 6, horse: 3.5, boat: 3.5, spaceship: 3.2, water: 5, volcano: 15 };
 
 // The dreamer is drawn densest of all: a white or pale one is drawn a shade greyer, or the
@@ -123,6 +134,9 @@ class Entity {
     }
     this.fades = [collectFade(this.root), ...this.b.world.map(collectFade)];
     this.fade = 0; this.target = 1; this.dying = false;
+    // How well the dreamer understands it: a thing not yet understood stays loose and blurred,
+    // and comes clear as it is named, watched and met (see World.update).
+    this.known = isSelf ? 1 : 0.5;
     this.motion = spec.motion || 'still';
     this.env = { moving: false, voice: 0, thinking: false };
     this.pictures = []; this.pictureFade = 0;
@@ -150,6 +164,32 @@ class Entity {
 
   // Something it does by itself for a while: go somewhere (to another, around it, after it,
   // away, about, up, down, back home, or just turn to look), or change its shape or light.
+  // Seen only from the right place: its strokes scatter along their lines of sight from a
+  // viewpoint a few steps away to one side; the camera travels there and the jumble snaps
+  // into the thing (see life.js "reveal").
+  reveal(t, cam) {
+    const at = this.position.clone();
+    const away = cam.clone().sub(at); away.y = 0;
+    if (away.lengthSq() < 1e-4) away.set(0, 0, 1);
+    away.normalize().applyAxisAngle(_Y, (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.4));
+    const V = at.clone().addScaledVector(away, 5 + this.radius * 2.5);
+    V.y = THREE.MathUtils.clamp(at.y + 0.6 + Math.random() * 1.2, 0.9, 6);
+    this.ana = { V, t0: t };
+    return V;
+  }
+
+  _anamorph(t) {
+    const a = this.ana;
+    if (!a) return;
+    const p = t - a.t0;
+    // breaks apart in 2 s, holds while the camera travels and looks, comes back together
+    const k = p < 2 ? p / 2 : p < 16 ? 1 : Math.max(0, 1 - (p - 16) / 3);
+    const ease = k * k * (3 - 2 * k);
+    for (const f of this.fades) for (const m of f.points) { m.userData.dreamPoints.uAnaK.value = ease; m.userData.dreamPoints.uAnaV.value.copy(a.V); }
+    for (const pic of this.pictures) { pic.u.uAnaK.value = ease; pic.u.uAnaV.value.copy(a.V); }
+    if (k <= 0 && p > 16) this.ana = null;
+  }
+
   act(does, target, t, dur = 24) {
     if (MOVING.has(does)) {
       this.drive = { does, target, t0: t, until: t + dur, a0: Math.random() * 6.283 };
@@ -201,6 +241,11 @@ class Entity {
       case 'rise': _g.copy(now); _g.y = home.y + 1.8; break;
       case 'sink': _g.copy(now); _g.y = this.flies ? Math.max(0.6, home.y - 1) : home.y; break;
       case 'return': return _g.set(0, 0, 0);
+      case 'lead': _g.set(THREE.MathUtils.clamp(home.x * 0.4, -4, 4), keepY(home.y), STAGE.zMin + 3); break;
+      case 'leave': {                             // off the stage altogether, away to one side
+        const side = home.x >= 0 ? 1 : -1;
+        return _g.set(home.x + side * 16, keepY(home.y), -16).sub(home);
+      }
       default: return null;                       // look: stays, turns to see
     }
     _g.x = THREE.MathUtils.clamp(_g.x, -STAGE.x, STAGE.x);
@@ -237,6 +282,9 @@ class Entity {
     const flicker = 0.55 + 0.45 * (0.5 + 0.5 * snoise(t * 0.23, this.flickerSeed)) * (0.6 + 0.4 * this.world.clarityNow);
     const e = ease(Math.max(0, Math.min(1, this.fade)));
     for (const f of this.fades) applyFade(f, e, flicker);
+    for (const f of this.fades) for (const m of f.points) m.userData.dreamPoints.uKnown.value = this.known;
+    for (const p of this.pictures) p.u.uKnown.value = this.known;
+    this._anamorph(t);
     if (this.pictureFade > 0) {
       this.pictureFade = Math.min(1, this.pictureFade + dt / 3.5);
       const k = ease(this.pictureFade);
@@ -373,6 +421,7 @@ export class World {
     this.settingKind = 'void'; this.settingKey = '';
     this.setting = null; this.oldSettings = [];
     this.surrounds = []; this.painted = null; this.paintK = 0;   // painted places around the dreamer
+    this.look = { kind: '', k: 0 }; this.lookTo = ''; this.layer = 'induction';   // the dream's layer
     this.life = new Life(this);
     this.heightAt = () => 0;
     this.effects = [];
@@ -386,11 +435,12 @@ export class World {
     const s = this.scene;
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
-      uniforms: { uTop: { value: this.pal.skyTop.clone() }, uHorizon: { value: this.pal.skyHorizon.clone() }, uTime: { value: 0 } },
+      uniforms: { uTop: { value: this.pal.skyTop.clone() }, uHorizon: { value: this.pal.skyHorizon.clone() }, uTime: { value: 0 },
+        uSunDir: dreamU.uSunDir, uSunColor: dreamU.uSunColor, uSunSize: { value: 1 } },
       vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       // A painted sky: the gradient laid on in long brush streaks that swirl along a slow
       // flow (averaging noise along the flow leaves streaks across it), like oil on canvas.
-      fragmentShader: `uniform vec3 uTop, uHorizon; uniform float uTime; varying vec3 vD;
+      fragmentShader: `uniform vec3 uTop, uHorizon, uSunDir, uSunColor; uniform float uTime, uSunSize; varying vec3 vD;
         float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
         float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
           return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
@@ -409,6 +459,10 @@ export class World {
           c = mix(c, uHorizon * 0.6, smoothstep(0.0, -0.4, h));
           c *= 0.9 + 0.22 * streak;
           c += (uHorizon - c) * 0.12 * smoothstep(0.55, 0.8, n3(d * 7.0 + flow * 0.5));
+          // the sun or the moon, a soft painted disc in its own glow, brushed by the streaks
+          float sd = dot(d, normalize(uSunDir));
+          float disc = smoothstep(0.99935 - 0.0004 * uSunSize, 0.99965 - 0.0002 * uSunSize, sd + (streak - 0.5) * 0.0004);
+          c += uSunColor * (disc * 2.2 + pow(max(sd, 0.0), 220.0) * 0.55 + pow(max(sd, 0.0), 12.0) * 0.08) * uSunSize;
           gl_FragColor = vec4(c, 1.0); }`,
     });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(460, 32, 20), this.skyMat); this.sky.renderOrder = -10; s.add(this.sky);
@@ -466,7 +520,6 @@ export class World {
   _blendPalette(dt) {
     if (this.palT === undefined) return;
     const painted = this.paintK > 0.001 && this.painted;
-    if (this.palT >= 1 && !painted && !this.paintWas) return;
     this.paintWas = painted;
     this.palT = Math.min(1, this.palT + dt / 4.5);
     const k = ease(this.palT), a = this.palFrom, b = this.palTo;
@@ -489,6 +542,36 @@ export class World {
     this.stars.material.uniforms.uOpacity.value = a.stars + (b.stars - a.stars) * k;
     this.baseDensity = a.fogDensity + (b.fogDensity - a.fogDensity) * k;
     this.mistAmt = a.mist + (b.mist - a.mist) * k;
+    this._layerLook();
+  }
+
+  // The dream's layer colours everything: blackout's dark, the white void, the gold of waking.
+  _layerLook() {
+    const L = this.look, k = L.k;
+    if (k < 0.001) return;
+    const top = this.skyMat.uniforms.uTop.value, hor = this.skyMat.uniforms.uHorizon.value, fog = this.scene.fog.color;
+    const stars = this.stars.material.uniforms.uOpacity;
+    if (L.kind === 'blackout') {
+      top.multiplyScalar(1 - 0.92 * k); hor.multiplyScalar(1 - 0.88 * k); fog.multiplyScalar(1 - 0.85 * k);
+      this.hemi.intensity *= 1 - 0.75 * k; this.key.intensity *= 1 - 0.8 * k;
+    } else if (L.kind === 'whitespace') {
+      top.lerp(WHITE, 0.9 * k); hor.lerp(WHITE, 0.94 * k); fog.lerp(WHITE, 0.88 * k);
+      this.hemi.color.lerp(WHITE, 0.7 * k); this.hemi.intensity *= 1 + 0.5 * k;
+      stars.value *= 1 - k; this.baseDensity *= 1 + 0.6 * k;
+    } else if (L.kind === 'awakening') {
+      top.lerp(GOLD2, 0.45 * k); hor.lerp(GOLD, 0.6 * k); fog.lerp(GOLD, 0.45 * k);
+      this.key.color.lerp(GOLD, 0.6 * k); this.key.intensity *= 1 + 0.4 * k; stars.value *= 1 - 0.8 * k;
+    }
+  }
+
+  // The story's layer: how clear the dream may get, and how it looks.
+  setArc(stage) {
+    const floor = ARC_CLARITY[stage];
+    if (floor === undefined) return;
+    this.arcFloor = floor;
+    this.clarityTarget = Math.max(this.clarityLLM ?? 0.2, floor);
+    this.lookTo = LOOKS.has(stage) ? stage : '';
+    this.layer = stage;
   }
 
   // ---------------------------------------------------------------- reconcile
@@ -501,9 +584,11 @@ export class World {
       if (this.setting) { this.setting.target = 0; this.oldSettings.push(this.setting); }
       if (st.kind !== this.settingKind) for (const p of this.surrounds) p.target = 0;
       this.settingKind = st.kind; this.settingKey = key;
-      const built = buildSetting(st.kind, st.time, 'dream');
+      // every visit is its own place: the same sea never twice
+      const visit = `${Date.now()}:${Math.floor(Math.random() * 1e9)}`;
+      const built = buildSetting(st.kind, st.time, visit, { weather: st.weather });
       // long sweeping strokes for the land: a slow flow, mostly followed
-      pointify(built.group, { density: 80, min: 40, max: 36000, maxSize: 0.42, wander: 0.5, flow: 0.12, swirl: 2.0 });
+      pointify(built.group, { density: 80, min: 40, max: 36000, maxSize: 0.42, wander: 0.5, flow: 0.12, swirl: 2.0, rand: rng(visit + ':strokes') });
       this.heightAt = built.heightAt;
       this.scene.add(built.group);
       this.setting = { ...built, fades: [collectFade(built.group)], fade: 0, target: 1, delay: travelling ? 1.6 : 0 };
@@ -512,6 +597,7 @@ export class World {
     }
     this._setPalette(st.kind, st.time, st.weather);
     this.weather = st.weather;
+    this.sunTo = SUN[st.time] || SUN.night;
 
     // the dreamer itself
     const me = scene.self || { form: 'wisp' };
@@ -537,6 +623,8 @@ export class World {
         if (cur) { cur.target = 0; this.dying.push(cur); }
         const ent = new Entity(this, t);
         this.entities.set(t.id, ent);
+        const named = new Set(change.named || []);
+        ent.known = change.initial ? 0.8 : named.has(t.id) ? 0.75 : 0.35;
         if (!change.initial && !cur) {
           this.materialize(ent);
           if (t.kind === 'volcano' || guessKind(t.label) === 'volcano') {   // it erupts as it appears
@@ -545,6 +633,7 @@ export class World {
           }
         }
       } else {
+        if ((change.changed || []).includes(t.id) || (change.named || []).includes(t.id)) cur.known = Math.min(1, cur.known + 0.25);
         if (cur.spec.color !== t.color) { cur.retint(t.color); cur.spec.color = t.color; }
         if (cur.spec.motion !== t.motion) { cur.motion = t.motion; cur.spec.motion = t.motion; }
       }
@@ -553,7 +642,8 @@ export class World {
       if (!seen.has(id)) { ent.target = 0; this.dying.push(ent); this.entities.delete(id); }
     }
 
-    this.clarityTarget = scene.clarity ?? 0.2;
+    this.clarityLLM = scene.clarity ?? 0.2;
+    this.clarityTarget = Math.max(this.clarityLLM, this.arcFloor || 0);
     if (change.initial) this.clarityNow = this.clarityTarget;
 
     // attention: look at what just appeared
@@ -632,7 +722,8 @@ export class World {
       const img = new Image();
       img.onload = () => {
         if (place && place !== this.settingKind) return;
-        const made = paintedSurround(img); if (!made) return;
+        const made = paintedSurround(img, { place: place || this.settingKind, seed: 1 + Math.floor(Math.random() * 2e9) });
+        if (!made) return;
         this.scene.add(made.pts);
         for (const p of this.surrounds) p.target = 0;
         this.surrounds.push({ pts: made.pts, u: made.pts.material.userData.dreamPoints, fade: 0, target: 1, colors: made });
@@ -692,6 +783,11 @@ export class World {
   update(t, dt) {
     dreamClock.value = t;
     this.life.update(t);
+    // a new layer's look comes in after the old one has gone
+    const look = this.look;
+    if (look.kind !== this.lookTo) { look.k = Math.max(0, look.k - dt / 3); if (look.k === 0) look.kind = this.lookTo; }
+    else if (look.kind) look.k = Math.min(1, look.k + dt / 5);
+    this.dream.layer = look;
     this._blendPalette(dt);
     this.skyMat.uniforms.uTime.value = t;
     this.clarityNow += ((this.clarityTarget ?? 0.2) - this.clarityNow) * Math.min(1, dt * 0.3);
@@ -701,6 +797,15 @@ export class World {
     L.copy(this.hemi.color).multiplyScalar(this.hemi.intensity * 0.6).add(_tmpC.copy(this.key.color).multiplyScalar(this.key.intensity * 0.42));
     L.setRGB(Math.min(L.r, 1.15), Math.min(L.g, 1.15), Math.min(L.b, 1.15));
     dreamU.uFogColor.value.copy(this.scene.fog.color);
+    // the sun (or moon) the water mirrors: low at dawn and dusk, its glitter path in view
+    if (this.sunTo) dreamU.uSunDir.value.lerp(_sun.set(...this.sunTo), Math.min(1, dt * 0.4)).normalize();
+    dreamU.uSunColor.value.copy(this.key.color).multiplyScalar(Math.min(1.3, 0.35 + this.key.intensity * 0.55));
+    // understanding: what the dreamer watches comes clear; what it ignores slowly blurs again
+    const focus = this.dream.focusPoint;
+    for (const e of this.entities.values()) {
+      const near = focus && e.anchor ? e.anchor.distanceTo(focus) < 2.5 + e.radius : false;
+      e.known = near ? Math.min(1, e.known + dt * 0.05) : Math.max(0.3, e.known - dt * 0.0025);
+    }
     this.scene.fog.density = (this.baseDensity ?? this.pal.fogDensity) * (0.65 + 0.55 * haze) * this.dream.fogBoost;
     dreamU.uFogDensity.value = this.scene.fog.density;
 
@@ -721,22 +826,26 @@ export class World {
     if (this.setting) {
       const s = this.setting;
       if (s.delay > 0) s.delay -= dt; else s.fade = Math.min(1, s.fade + dt / 3.5);
-      for (const f of s.fades) applyFade(f, ease(s.fade));
-      if (pk > 0) for (const f of s.fades) {
+      const voidK = this.look.kind === 'whitespace' ? this.look.k : 0;
+      for (const f of s.fades) applyFade(f, ease(s.fade) * (1 - 0.85 * voidK));
+      if (pk > 0 && !s.keepUnderPainting) for (const f of s.fades) {
         for (const m of f.points) m.userData.dreamPoints.uOpacity.value *= 1 - 0.92 * pk;
         for (const m of f.opac) m.opacity *= 1 - 0.85 * pk;      // its water, shafts and haze too
       }
-      if (s.update) s.update(t, dt);
+      if (s.update) s.update(t, dt, this);
     }
     this.oldSettings = this.oldSettings.filter((s) => {
       s.fade = Math.max(0, s.fade - dt / 2.2);
       for (const f of s.fades) applyFade(f, ease(s.fade));
-      if (s.update) s.update(t, dt);
+      if (s.update) s.update(t, dt, this);
       if (s.fade <= 0) { this.scene.remove(s.group); disposeDeep(s.group); return false; }
       return true;
     });
 
-    // entities
+    // entities (one that went its own way fades out once it is off the stage)
+    for (const [id, e] of this.entities) {
+      if (e.leaving && t > e.leaving) { e.target = 0; this.dying.push(e); this.entities.delete(id); }
+    }
     if (this.self) this.self.update(t, dt);
     for (const e of this.entities.values()) e.update(t, dt);
     this.dying = this.dying.filter((e) => { e.update(t, dt); if (e.fade <= 0.001) { e.dispose(); return false; } return true; });

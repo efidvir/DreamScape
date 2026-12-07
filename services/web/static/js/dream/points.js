@@ -5,6 +5,7 @@
 // dream turns hazy, and melt into round bokeh by their distance from the focus.
 import * as THREE from 'three';
 import { dreamClock, noise3 } from './kit.js';
+import { SEA_GLSL } from './waves.js';
 
 // Shared by every particle material; the renderer and world update them each frame.
 export const dreamU = {
@@ -15,12 +16,20 @@ export const dreamU = {
   uViewH: { value: 720 }, uAspect: { value: 1.6 },
   uStroke: { value: 2.6 },          // how much longer than wide a brush stroke is
   uBristle: { value: 0.55 },        // how much its bristle streaks show
+  uBoil: { value: 0.6 },            // how much strokes shimmer, like a hand-painted film
+  uScope: { value: 0 },             // how narrow attention is: outside it, things melt away
+  uAttend: { value: new THREE.Vector2(0, 0) },   // where attention is, on screen (-1..1)
+  uSunDir: { value: new THREE.Vector3(-0.4, 0.25, -0.88).normalize() },
+  uSunColor: { value: new THREE.Color(1, 0.86, 0.7) },
 };
 
 const VS = `
 uniform float uTime, uFocus, uAperture, uHaze, uViewH, uFogDensity, uAspect, uStroke;
 uniform float uSize, uForm, uWander, uTintAmt, uSelfLit, uFogScale, uDof;
-uniform vec3 uLight, uFogColor, uTint;
+uniform float uKnown, uScope, uBoil, uAnaK;
+uniform vec2 uAttend;
+uniform vec3 uAnaV;
+uniform vec3 uLight, uFogColor, uTint, uSunDir, uSunColor;
 attribute vec3 aScatter, aNormal, aColor, aGlow, aDir;
 attribute float aSize, aSeed, aFade;
 varying vec3 vCol; varying float vA; varying vec2 vRot; varying float vStretch, vSeed;
@@ -28,59 +37,145 @@ float dh(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * 
 float dn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(dh(i), dh(i + vec3(1,0,0)), f.x), mix(dh(i + vec3(0,1,0)), dh(i + vec3(1,1,0)), f.x), f.y),
              mix(mix(dh(i + vec3(0,0,1)), dh(i + vec3(1,0,1)), f.x), mix(dh(i + vec3(0,1,1)), dh(i + vec3(1,1,1)), f.x), f.y), f.z); }
+#ifdef SEA
+${SEA_GLSL}
+uniform vec3 uFoam;
+uniform vec2 uSeaC;
+uniform float uSeaW, uDrift, uPaintK;
+#endif
+#ifdef LIVING
+attribute float aMove;
+uniform float uLive;
+uniform vec3 uBowl;
+#endif
 void main(){
+  // a thing the dreamer has not understood yet stays loose, blurred and faint
+  float unknown = 1.0 - uKnown;
   // gather: each particle leaves the mist at its own moment
-  float k = clamp((uForm - aSeed * 0.45) / 0.55, 0.0, 1.0); k = k * k * (3.0 - 2.0 * k);
+  float k = clamp((uForm * (1.0 - 0.2 * unknown) - aSeed * 0.45) / 0.55, 0.0, 1.0); k = k * k * (3.0 - 2.0 * k);
   vec4 wp = modelMatrix * vec4(mix(aScatter, position, k), 1.0);
+  // trompe-l'oeil: strokes slide along their line of sight from one viewpoint, so the
+  // thing is a jumble from anywhere else and snaps together only when seen from there
+  wp.xyz = uAnaV + (wp.xyz - uAnaV) * mix(1.0, 0.4 + 1.5 * fract(aSeed * 17.31), uAnaK);
+  vec3 extra = vec3(0.0);           // light a stroke catches: foam, glitter of the sun
+  float breathe = 1.0, longer = 1.0;
+  vec3 wdir = mat3(modelMatrix) * aDir;
+  vec3 paint = aColor;
+#ifdef SEA
+  // strokes travel with the wind across a window round the dreamer, ride the waves, whiten
+  // on the crests and flash where they mirror the sun
+  vec2 rel = wp.xz - uSeaC + uWind * (uTime * uDrift) + 0.5 * uSeaW;
+  rel = mod(rel, uSeaW) - 0.5 * uSeaW;
+  float edge = max(abs(rel.x), abs(rel.y));
+  breathe = (1.0 - smoothstep(0.5 * uSeaW - 5.0, 0.5 * uSeaW, edge))
+    * (1.0 - uPaintK * smoothstep(12.0, 34.0, length(uSeaC + rel - vec2(0.0, 4.0))));
+  vec3 sN; float sJ;
+  vec3 sp = seaSurface(uSeaC + rel, uTime, sN, sJ);
+  wp.xyz = vec3(sp.x, sp.y + (wp.y - uSeaY), sp.z);
+  vec3 sV = normalize(cameraPosition - wp.xyz);
+  float srl = max(dot(reflect(-sV, sN), uSunDir), 0.0);
+  float foam = smoothstep(0.85, 0.4, sJ) * step(0.3, fract(aSeed * 5.3));
+  // far water mirrors the sky (Fresnel); near water shows its own colour
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(sN, sV), 0.0), 5.0);
+  paint = mix(aColor, uFogColor * 1.05 + 0.02, clamp(fres * 0.75, 0.0, 1.0)) * (0.8 + 0.3 * max(dot(sN, uSunDir), 0.0));
+  // (glitter close by would blind: it grows with the distance)
+  extra = uFoam * foam * 0.85 + uSunColor * (pow(srl, 60.0) * 1.2 + pow(srl, 10.0) * 0.02)
+    * smoothstep(2.0, 9.0, length(cameraPosition.xz - wp.xz));
+  // Monet's water: long horizontal dashes, bent a little along the crests
+  wdir = vec3(sV.z, 0.0, -sV.x) + vec3(-uWind.y, 0.0, uWind.x) * 0.3;
+  longer = 1.8;
+#endif
+#ifdef LIVING
+  if (aMove > 0.5) {
+    vec3 rel = wp.xyz - uBowl; float rr = length(rel.xz) + 1e-3;
+    vec2 inward = -rel.xz / rr;
+    if (aMove < 1.5) {
+      // painted water: swells roll in towards the dreamer and glitter where they face the sun
+      float ph = dot(wp.xz, inward) * 0.32 + uTime * 0.9 + aSeed * 0.6;
+      float sw = sin(ph) + 0.45 * sin(ph * 2.3 + 1.7 + aSeed * 3.0);
+      float A = (0.12 + rr * 0.006) * uLive;
+      wp.y += sw * A;
+      wp.xz += inward * cos(ph) * A * 0.6;
+      vec3 wn = normalize(vec3(-inward.x * cos(ph) * 0.35, 1.0, -inward.y * cos(ph) * 0.35));
+      vec3 lV = normalize(cameraPosition - wp.xyz);
+      float lrl = max(dot(reflect(-lV, wn), uSunDir), 0.0);
+      extra = (uSunColor * pow(lrl, 40.0) * 1.4 * step(0.5, fract(aSeed * 7.7))
+             + vec3(0.9, 0.95, 1.0) * smoothstep(1.15, 1.4, sw) * 0.35) * uLive;   // whitecaps
+    } else if (aMove < 2.5) {
+      // painted sky: clouds drift to and fro, and slowly gather and thin
+      float drift = sin(uTime * 0.013 + aSeed * 0.5) * 0.02 * uLive;
+      float cs = cos(drift), sn = sin(drift);
+      vec2 turned = vec2(cs * rel.x - sn * rel.z, sn * rel.x + cs * rel.z);
+      wp.xyz = uBowl + vec3(turned.x, rel.y + sin(uTime * 0.05 + aSeed * 9.0) * 0.004 * rr * uLive, turned.y);
+      breathe = 1.0 - 0.35 * uLive * (0.5 + 0.5 * sin(uTime * 0.07 + aSeed * 23.0));
+    } else {
+      // painted leaves and grass sway in passing gusts
+      float gust = dn(vec3(wp.x * 0.03 - uTime * 0.25, 0.0, wp.z * 0.03));
+      vec3 side = normalize(vec3(inward.y, 0.0, -inward.x));
+      wp.xyz += side * sin(uTime * 1.3 + aSeed * 11.0 + wp.y * 0.2) * (0.05 + 0.25 * gust) * (0.4 + rr * 0.012) * uLive;
+    }
+  }
+#endif
   // drift: the haze of the dream loosens every shape
   // most particles hold their shape; a few drift far, like dust lifting off
   float stray = 0.35 + 2.8 * aSeed * aSeed * aSeed * aSeed;
-  float amp = (0.02 + 0.22 * uHaze * uWander) * stray + (1.0 - k) * 0.5;
+  float amp = (0.02 + 0.22 * uHaze * uWander + 0.22 * unknown) * stray + (1.0 - k) * 0.5;
   vec3 q = wp.xyz * 0.8 + vec3(uTime * 0.13, -uTime * 0.09, uTime * 0.07) + aSeed * 9.0;
   wp.xyz += (vec3(dn(q), dn(q + 11.3), dn(q + 27.1)) - 0.5) * 2.0 * amp;
+  // boil: like a hand-painted film, each stroke shifts and turns a little a few times a second
+  float tick = floor(uTime * 2.4 + aSeed * 5.0);
+  float b1 = fract(sin((aSeed * 91.3 + tick) * 12.9898) * 43758.5453) - 0.5;
+  float b2 = fract(sin((aSeed * 47.1 + tick) * 78.233) * 43758.5453) - 0.5;
   vec4 mv = viewMatrix * wp;
   float depth = max(-mv.z, 0.05);
-  // depth of field, one particle at a time
-  float coc = clamp(abs(depth - uFocus) * uAperture * uDof / max(depth, 1.0), 0.0, 1.2);
-  float tw = 0.82 + 0.18 * sin(uTime * (0.6 + aSeed * 2.1) + aSeed * 37.0);
+  mv.xy += vec2(b1, b2) * uBoil * uSize * aSize * 0.3;
   float px = uSize * aSize * projectionMatrix[1][1] * 0.5 * uViewH / depth;
   gl_Position = projectionMatrix * mv;
+  // attention: what lies outside it melts away, as things do in a dream
+  vec2 ndc = gl_Position.xy / max(gl_Position.w, 1e-3);
+  float outside = smoothstep(0.4, 1.3, length((ndc - uAttend) * vec2(uAspect, 1.0))) * uScope;
+  // depth of field, one particle at a time
+  float coc = clamp(abs(depth - uFocus) * uAperture * uDof / max(depth, 1.0)
+    + (outside * 0.7 + unknown * 0.4) * (0.35 + 0.65 * uDof), 0.0, 1.3);
+  float tw = 0.82 + 0.18 * sin(uTime * (0.6 + aSeed * 2.1) + aSeed * 37.0);
   // the stroke: its direction on screen, and how long it looks (short when seen end-on,
   // round when out of focus, like bokeh)
-  vec3 wd = mat3(modelMatrix) * aDir; float wl = length(wd);
+  float wl = length(wdir);
   vec2 dir2 = vec2(1.0, 0.0); float stretch = 1.0;
   if (wl > 1e-4) {
-    vec4 c2 = projectionMatrix * (viewMatrix * vec4(wp.xyz + wd / wl * 0.25, 1.0));
+    vec4 c2 = projectionMatrix * (viewMatrix * vec4(wp.xyz + wdir / wl * 0.25, 1.0));
     vec2 sd = c2.xy / max(c2.w, 1e-3) - gl_Position.xy / max(gl_Position.w, 1e-3);
     sd.x *= uAspect;
     float L = length(sd);
     float face = clamp(L / max(0.25 * projectionMatrix[1][1] / depth, 1e-5), 0.0, 1.0);
     if (L > 1e-6) dir2 = sd / L;
-    stretch = mix(1.0, uStroke * (0.7 + 0.6 * fract(aSeed * 3.7)), face * (1.0 - clamp(coc, 0.0, 1.0)));
+    stretch = mix(1.0, uStroke * longer * (0.7 + 0.6 * fract(aSeed * 3.7)), face * (1.0 - clamp(coc, 0.0, 1.0)));
   }
+  float turn = b1 * 0.3 * uBoil;
+  dir2 = vec2(dir2.x * cos(turn) - dir2.y * sin(turn), dir2.x * sin(turn) + dir2.y * cos(turn));
   vRot = dir2; vStretch = stretch; vSeed = aSeed;
   gl_PointSize = clamp(px * (1.0 + coc * 3.5) * tw * sqrt(stretch) * 1.2, 1.0, 96.0);
   vec3 n = normalize(mat3(modelMatrix) * aNormal + 1e-4);
   float shade = 0.5 + 0.5 * clamp(n.y * 0.65 + 0.35, 0.0, 1.0);
   // dream light: dark colours are lifted so every shape glows faintly out of the mist
-  vec3 albedo = pow(max(aColor, vec3(0.0)), vec3(0.62)) * (0.78 + 0.44 * fract(aSeed * 7.13));
+  vec3 albedo = pow(max(paint, vec3(0.0)), vec3(0.62)) * (0.78 + 0.44 * fract(aSeed * 7.13));
   float lum = dot(albedo, vec3(0.299, 0.587, 0.114));
   albedo = mix(albedo, uTint * (0.3 + lum * 1.1), uTintAmt);
   // a painting brings its own light: its colours are kept as painted
-  vec3 own = aColor * (0.9 + 0.2 * fract(aSeed * 7.13));
+  vec3 own = paint * (0.9 + 0.2 * fract(aSeed * 7.13));
   own = mix(own, uTint * (0.25 + dot(own, vec3(0.299, 0.587, 0.114)) * 1.2), uTintAmt);
   float fog = 1.0 - exp(-uFogDensity * uFogDensity * depth * depth * uFogScale);
   float nearFade = smoothstep(1.2, 4.2, depth);
   float sparkle = step(0.965, fract(aSeed * 13.7)) * (0.5 + 0.5 * sin(uTime * 3.1 + aSeed * 60.0));
 #ifdef GLOW
-  vCol = aGlow * 0.42 + albedo * (uLight * 0.4 + 0.08) + sparkle * 0.25;
+  vCol = aGlow * 0.42 + albedo * (uLight * 0.4 + 0.08) + sparkle * 0.25 + extra;
   vA = (0.2 + 0.8 * k) / (1.0 + coc * 3.0) * (1.0 - fog) * tw * nearFade;
 #else
   vec3 lit = albedo * (uLight * shade + 0.22 + sparkle * 0.9) + aGlow * 0.6;
-  vCol = mix(mix(lit, own + aGlow * 0.3, uSelfLit), uFogColor, fog * 0.85);
+  vCol = mix(mix(lit, own + aGlow * 0.3, uSelfLit) + extra, uFogColor, fog * 0.85);
   vA = (0.25 + 0.75 * k) / (1.0 + coc * 2.5) * (1.0 - fog * 0.3) * nearFade;
 #endif
-  vA *= 1.0 - aFade;
+  vA *= (1.0 - aFade) * (1.0 - 0.35 * outside) * (1.0 - 0.3 * unknown) * breathe;
 }`;
 
 const FS = `
@@ -105,15 +200,17 @@ void main(){
   gl_FragColor = vec4(vCol * (0.93 + 0.1 * s.x) * load * lines, a * vA * uOpacity);   // paint thins out along it
 }`;
 
-export function pointsMaterial(glow, size, wander = 1) {
+export function pointsMaterial(glow, size, wander = 1, { defines = {}, extra = {} } = {}) {
   const m = new THREE.ShaderMaterial({
     uniforms: {
       ...dreamU,
       uSize: { value: size }, uForm: { value: 0 }, uWander: { value: wander }, uOpacity: { value: 0 },
       uTint: { value: new THREE.Color(1, 1, 1) }, uTintAmt: { value: 0 },
-      uSelfLit: { value: 0 }, uFogScale: { value: 1 }, uDof: { value: 1 },
+      uSelfLit: { value: 0 }, uFogScale: { value: 1 }, uDof: { value: 1 }, uKnown: { value: 1 },
+      uAnaK: { value: 0 }, uAnaV: { value: new THREE.Vector3() },
+      ...extra,
     },
-    defines: glow ? { GLOW: '' } : {},
+    defines: { ...(glow ? { GLOW: '' } : {}), ...defines },
     vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false,
     blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending,
   });
@@ -416,10 +513,11 @@ function brushwork(P, rnd, under, detail) {
   return out;
 }
 
-function strokeGeometry(list, fill) {
+function strokeGeometry(list, fill, extras = []) {
   const n = list.length, f32 = (k) => new Float32Array(n * k);
   const A = { position: f32(3), aColor: f32(3), aGlow: f32(3), aNormal: f32(3), aDir: f32(3), aScatter: f32(3),
     aSize: f32(1), aSeed: f32(1), aFade: f32(1) };
+  for (const name of extras) A[name] = f32(1);
   list.forEach((s, k) => fill(s, k, A));
   const geo = new THREE.BufferGeometry();
   for (const [name, arr] of Object.entries(A)) geo.setAttribute(name, new THREE.BufferAttribute(arr, arr.length / n));
@@ -427,7 +525,7 @@ function strokeGeometry(list, fill) {
 }
 
 function paintMaterial(size, wander, o) {
-  const m = pointsMaterial(false, size, wander);
+  const m = pointsMaterial(false, size, wander, { defines: o.defines, extra: o.extra });
   const u = m.userData.dreamPoints;
   u.uSelfLit.value = o.selfLit; u.uFogScale.value = o.fogScale ?? 1; u.uDof.value = o.dof ?? 1;
   m.userData.paint = o;
@@ -482,9 +580,24 @@ export function reliefTwin(pts) {
   return twin;
 }
 
+// What each stroke of a painted place does while the dreamer looks: water rolls and
+// glitters, the sky drifts, leaves and grass sway; the rest only shimmers.
+const STILL = 0, WATER = 1, SKY = 2, LEAVES = 3;
+const WATERY = new Set(['ocean', 'underwater']);
+const _hsl = { h: 0, s: 0, l: 0 };
+function strokeMotion(col, s, place) {
+  col.getHSL(_hsl);
+  const blue = _hsl.h > 0.42 && _hsl.h < 0.74, green = _hsl.h > 0.16 && _hsl.h <= 0.42;
+  if (s.v < 0.45 && s.near < 0.3) return SKY;
+  if (blue && s.v > 0.42 && (WATERY.has(place) || (_hsl.s > 0.18 && s.v > 0.55))) return WATER;
+  if (green && _hsl.s > 0.2 && s.v > 0.3) return LEAVES;
+  return STILL;
+}
+
 // A painted place: a wide painting stood up around the dreamer like the inside of a bowl,
 // every stroke as far away as the painting says (sky farthest), the ground rows below the
-// horizon. Strokes turn along the bowl the way they run in the painting.
+// horizon. Strokes turn along the bowl the way they run in the painting, and keep moving
+// the way their part of the picture would.
 export function paintedSurround(img, opts = {}) {
   const P = readPainting(img); if (!P) return null;
   let s0 = opts.seed ?? 777; const rnd = () => (s0 = (s0 * 16807) % 2147483647) / 2147483647;
@@ -515,8 +628,10 @@ export function paintedSurround(img, opts = {}) {
     A.aSize[k] = s.size * r; A.aSeed[k] = rnd();
     // the painting's edges melt into the sky around it
     A.aFade[k] = 1 - sm(Math.min(s.u, 1 - s.u), 0, 0.1) * sm(s.v, 0, 0.16) * sm(1 - s.v, 0, 0.06);
-  });
-  const pts = new THREE.Points(geo, paintMaterial(span / P.W, 0.22, { selfLit: opts.selfLit ?? 0.9, fogScale: 0.08, dof: 0.12 }));
+    A.aMove[k] = strokeMotion(col, s, opts.place);
+  }, ['aMove']);
+  const pts = new THREE.Points(geo, paintMaterial(span / P.W, 0.22, { selfLit: opts.selfLit ?? 0.9, fogScale: 0.08, dof: 0.12,
+    defines: { LIVING: '' }, extra: { uLive: { value: 1 }, uBowl: { value: C.clone() } } }));
   pts.frustumCulled = false; pts.renderOrder = -6;
   // its colours, for the sky, the fog and the light around it
   const avg = (v0, v1) => {

@@ -78,6 +78,13 @@ class Session:
     wants: dict[str, str] = field(default_factory=dict)
     hint: str = ""                   # what is quietly happening, for the next answer
     directed: int = -1               # the turn the director last looked at
+    # The whole adventure: the dream layer it is in (vocab.ARC), the layers it has been
+    # through, where it is quietly heading, and the beings who went their own way.
+    layer: str = "induction"
+    visited: list[str] = field(default_factory=lambda: ["induction"])
+    arc_turn: int = 0                # the turn the dream last went to a new layer
+    destination: str = ""
+    departed: dict[str, dict] = field(default_factory=dict)
     history: list[dict] = field(default_factory=list)
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
@@ -115,6 +122,23 @@ class Session:
                              + (f" (wants {want})" if want else ""))
         else:
             lines.append("Things in the dream now: none.")
+        if self.departed:
+            lines.append("Gone their own way (they may come back): "
+                         + ", ".join(d["label"] or d["kind"] for d in list(self.departed.values())[-4:]) + ".")
+        stay = self.turn - self.arc_turn
+        lines.append(f"The dream's layer: {self.layer}, for {stay} answer{'' if stay == 1 else 's'} now. "
+                     f"{vocab.ARC_WORDS[self.layer]}")
+        onward = " or ".join(self.onward())
+        if onward and stay >= vocab.LAYER_LONG:
+            lines.append(f"The dream has stayed in this layer a long while: let the story carry it on to {onward} now.")
+        elif onward and stay >= vocab.LAYER_PACE:
+            lines.append(f"The dream can go on to {onward} once {vocab.ARC_READY[self.layer]}.")
+        if self.destination and self.layer not in ("whitespace", "retrospect", "awakening"):
+            lines.append(f"It is slowly heading for: {self.destination}. Let it show only in signs and hints.")
+        elif self.destination:
+            lines.append(f"What it was about all along: {self.destination}.")
+        if self.layer == "awakening":
+            lines.append("Bring the dream to its happy ending: close it warmly within a few answers, then set ending to true.")
         if self.fulfilled:
             lines.append(f"Your quest is fulfilled: {self.fulfilled}. Celebrate it; a new wish may appear.")
         elif self.quest:
@@ -159,10 +183,54 @@ class Session:
             self.quest, self.quest_shown, self.progress = "", "", 0
         self.wants.update({k: v for k, v in d.wants.items() if k in self.things})
         self.hint = d.hint
+        if not self.destination and d.destination:
+            self.destination = d.destination
+        stage = d.stage
+        if stage in ("", self.layer) and self.turn - self.arc_turn >= vocab.LAYER_MAX and self.onward():
+            # A dream never stays in one layer for good: it moves on as far as it may.
+            onward = self.onward()
+            stage = "whitespace" if "whitespace" in onward else onward[0]
+        if stage and stage != self.layer and self.turn - self.arc_turn >= 2 and self._may_go(stage):
+            self.layer, self.arc_turn = stage, self.turn
+            self.visited.append(stage)
+        # A side character may go its own way: it walks off, and the dream remembers it.
+        left = []
+        for b in d.next:
+            t = self.things.get(b["who"])
+            if b["does"] == "leave" and t and b["who"] not in left:
+                self.departed[b["who"]] = {"label": t.get("label", ""), "kind": t.get("kind", "")}
+                del self.things[b["who"]]
+                self.wants.pop(b["who"], None)
+                left.append(b["who"])
         self.directed = self.turn
         self.updated = time.time()
         return {"quest": self.quest, "shown": self.quest_shown, "progress": self.progress,
-                "steps": vocab.QUEST_STEPS, "fulfilled": done, "next": d.next, "wants": dict(self.wants)}
+                "steps": vocab.QUEST_STEPS, "fulfilled": done, "next": d.next, "wants": dict(self.wants),
+                "stage": self.layer, "left": left}
+
+    def onward(self) -> list[str]:
+        """The layers the dream may go on to from here, now."""
+        return [v for v in vocab.ARC if v != self.layer and self._may_go(v)]
+
+    def _may_go(self, layer: str) -> bool:
+        """Where the dream may go from its layer: down from induction to optical, then to a
+        trial; from a trial to another; to the void after two trials and a finished quest (or
+        after three trials); then back up through retrospect to the awakening, which waits
+        for a second quest (or a long look back)."""
+        here, trials = self.layer, [v for v in self.visited if v in vocab.TRIALS]
+        if layer not in vocab.ARC or layer in self.visited and layer not in vocab.TRIALS:
+            return False
+        if here == "induction":
+            return layer == "optical"
+        if here == "optical" or here in vocab.TRIALS:
+            if layer in vocab.TRIALS:
+                return layer not in trials and len(trials) < 3
+            return layer == "whitespace" and len(trials) >= 2 and (self.quests_done >= 1 or len(trials) >= 3)
+        if here == "whitespace":
+            return layer == "retrospect"
+        if here == "retrospect":
+            return layer == "awakening" and (self.quests_done >= 2 or self.turn - self.arc_turn >= vocab.LAYER_LONG)
+        return False
 
     def remember(self, role: str, text: str) -> None:
         self.history.append({"role": role, "text": text, "turn": self.turn})
@@ -252,6 +320,7 @@ class Session:
 
         for spec in out.add:
             tid = spec.id
+            self.departed.pop(tid, None)          # a being that went its own way is back
             existing = self.things.get(tid)
             if existing and existing["kind"] != spec.kind:
                 n = 2

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { color, solid, rng, noise3, mistTex, Particles, glowSprite, dreamify } from './kit.js';
 import { roughen, instanced, merge, moved } from './geo.js';
 import * as flora from './flora.js';
+import { buildSea } from './sea.js';
 
 const TIME = {
   night: { skyTop: '#03050d', skyHorizon: '#1f2d4d', fog: '#1d2a45', hemiSky: '#6f86c4', hemiGround: '#10111a', hemiI: 0.75, key: '#b4c8ff', keyI: 0.9, stars: 1 },
@@ -130,33 +131,8 @@ const BUILD = {
     return { group: g, heightAt };
   },
 
-  ocean(r, time) {
-    const g = new THREE.Group();
-    const mat = new THREE.ShaderMaterial({
-      transparent: true, fog: true,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uTime: { value: 0 }, uDeep: { value: color(time === 'day' ? '#1d5a8a' : '#0b2340') }, uShine: { value: color('#bfe3ff') }, uOpacity: { value: 1 } }]),
-      vertexShader: `uniform float uTime; varying vec3 vW; varying float vH;
-        #include <fog_pars_vertex>
-        void main(){ vec3 p = position; float h = sin(p.x*0.18+uTime*0.9)*0.35 + sin(p.z*0.23-uTime*0.7)*0.28 + sin((p.x+p.z)*0.5+uTime*1.7)*0.08;
-          p.y += h; vH = h; vec4 w = modelMatrix * vec4(p,1.0); vW = w.xyz; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
-          #include <fog_vertex>
-        }`,
-      fragmentShader: `uniform vec3 uDeep, uShine; uniform float uOpacity; varying vec3 vW; varying float vH;
-        #include <fog_pars_fragment>
-        void main(){ vec3 col = mix(uDeep, uShine, smoothstep(0.2, 0.7, vH + 0.35) * 0.35);
-          float sp = pow(max(0.0, sin(vW.x*1.7)*sin(vW.z*1.3)), 18.0); col += uShine * sp * 0.8;
-          gl_FragColor = vec4(col, uOpacity);
-          #include <fog_fragment>
-        }`,
-    });
-    mat.userData.fadeBase = 1;
-    Object.defineProperty(mat, 'opacity', { get() { return mat.uniforms.uOpacity.value; }, set(v) { mat.uniforms.uOpacity.value = v; } });
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(320, 320, 160, 160).rotateX(-Math.PI / 2), mat);
-    sea.position.y = -0.6; g.add(sea);
-    const rocks = flora.rocks({ count: 5, size: 'large' }, r, (i) => new THREE.Vector3(Math.cos(i * 1.3 + 2) * 3.5, -0.7, Math.sin(i * 1.3 + 2) * 3.5 - 1));
-    g.add(rocks.root);
-    return { group: g, heightAt: () => -0.6, update: (t) => { mat.uniforms.uTime.value = t; } };
-  },
+  // the sea keeps moving under a painted place: its near water melts into the painted one
+  ocean(r, time, opts) { return { ...buildSea(r, time, opts), keepUnderPainting: true }; },
 
   mountains(r) {
     const g = new THREE.Group();
@@ -290,10 +266,10 @@ const BUILD = {
   },
 };
 
-export function buildSetting(kind, time, seed) {
+export function buildSetting(kind, time, seed, opts = {}) {
   const r = rng(seed + ':' + kind);
   const make = BUILD[kind] || BUILD.void;
-  const built = make(r, time);
+  const built = make(r, time, opts);
   built.kind = kind;
   return built;
 }

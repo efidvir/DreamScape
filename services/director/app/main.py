@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import guard, hebrew, lexicon, prompt, vocab
-from .llm import Ollama, parse_json_loose
+from .llm import ContextFull, Ollama, parse_json_loose
 from .schema import TurnOutput, direction_schema, parse_direction, parse_turn, turn_schema
 from .story import SESSION_ID_RE, SessionStore
 
@@ -37,10 +37,33 @@ class _QuietHealth(logging.Filter):
 
 logging.getLogger("uvicorn.access").addFilter(_QuietHealth())
 
+
+class _LogRing(logging.Handler):
+    """The last log lines, kept in memory for /debug/log (tuning the game on a live machine,
+    where the container logs are out of reach)."""
+
+    def __init__(self, size: int = 300):
+        super().__init__(logging.INFO)
+        self.lines: deque[str] = deque(maxlen=size)
+        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.lines.append(self.format(record))
+        except Exception:  # noqa: BLE001 - logging must never break the game
+            pass
+
+
+LOG_RING = _LogRing()
+for _name in ("", "uvicorn.error"):
+    logging.getLogger(_name).addHandler(LOG_RING)
+
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://ollama:11434")
 LLM_MODEL = os.environ.get("LLM_MODEL", "gemma4:e4b")
 DATA_DIR = os.environ.get("DATA_DIR", "/data/sessions")
 HISTORY_TURNS = int(os.environ.get("HISTORY_TURNS", "8"))
+TURN_TOKENS = 420           # the longest answer a turn may write
+DIRECTION_TOKENS = 360      # ...and the quiet director
 # A turn that arrives while the model is still loading waits this long before the
 # caller is told to come back later (HTTP 503).
 READY_WAIT_S = float(os.environ.get("READY_WAIT_S", "20"))
@@ -48,11 +71,10 @@ FALLBACK_LINES = set(prompt.FALLBACK.values())
 
 STARTED = time.time()
 SCHEMAS = {True: turn_schema(pictures=True), False: turn_schema(pictures=False)}
-DIRECTION_SCHEMA = direction_schema()
 llm = Ollama(OLLAMA_URL, LLM_MODEL,
              # Kept loaded while the game runs (the watchdog reloads it if Ollama restarts).
              keep_alive=os.environ.get("LLM_KEEP_ALIVE", "-1"),
-             num_ctx=int(os.environ.get("LLM_NUM_CTX", "4096")),
+             num_ctx=int(os.environ.get("LLM_NUM_CTX", "8192")),
              temperature=float(os.environ.get("LLM_TEMPERATURE", "0.8")),
              timeout=float(os.environ.get("LLM_TIMEOUT", "90")),
              num_thread=int(os.environ.get("LLM_NUM_THREAD", "0") or 0))
@@ -64,6 +86,22 @@ recent: deque[dict] = deque(maxlen=20)
 # The quiet director's calls in flight, by session: a turn stops them all, since the
 # player's words always come first on the one model.
 directing: dict[str, asyncio.Task] = {}
+
+
+# Fuller to leaner prompts: the first that leaves the answer room in the model's context goes.
+SHORTER = ({}, {"max_history": 4}, {"max_history": 2}, {"max_history": 0},
+           {"max_history": 0, "lean": True})
+
+
+def _fitting(build, max_tokens: int, start: int = 0, refused: list[dict] | None = None
+             ) -> tuple[list[dict], int]:
+    """The fullest prompt from build(**SHORTER[level]) that fits, from level `start` on, and
+    shorter than the one Ollama refused, if any."""
+    for level in range(start, len(SHORTER)):
+        msgs = build(**SHORTER[level])
+        if msgs != refused and llm.fits(msgs, max_tokens):
+            return msgs, level
+    return msgs, len(SHORTER) - 1
 
 
 # One tiny chat after loading, so the fixed prompt prefix is already cached for the first turn.
@@ -252,6 +290,29 @@ async def debug_model(body: PullIn):
     return {"model": body.model, "previous": old}
 
 
+class ContextIn(BaseModel):
+    n: int = Field(ge=2048, le=32768)
+
+
+@app.post("/debug/context")
+async def debug_context(body: ContextIn):
+    """Try another context length (tokens) until the director restarts; LLM_NUM_CTX makes
+    it stick. The model loads again with it."""
+    llm.num_ctx = body.n
+    llm.hold_until = time.time() + 600
+    llm.state, llm.detail = "loading", f"loading {llm.model} with a context of {body.n}"
+
+    async def reload():
+        try:
+            await llm.unload(llm.model)
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not unload %s: %s", llm.model, e)
+        await llm.prepare(WARM_MESSAGES, SCHEMAS[False])
+        llm.hold_until = 0
+    asyncio.create_task(reload())
+    return {"num_ctx": body.n}
+
+
 class ThreadsIn(BaseModel):
     n: int = Field(ge=0, le=64)
 
@@ -310,6 +371,12 @@ async def debug_turn(body: TurnIn):
 async def debug_recent():
     """The last raw model answers, newest first."""
     return list(reversed(recent))
+
+
+@app.get("/debug/log")
+async def debug_log():
+    """The last log lines, oldest first."""
+    return list(LOG_RING.lines)
 
 
 @app.post("/session")
@@ -433,17 +500,20 @@ async def _turn_events(body: TurnIn):
         # Hebrew verbs about the dreamer agree with its gender, known or just given.
         gender = heard.voice or (sess.voice if sess.voice in ("female", "male") else "")
         out, error, early, first, wrong_lang = None, "", None, None, False
+        tight, refused = 0, None                   # how much shorter the prompt must be
         for attempt in range(2):
             # After an answer in the wrong language the second try sees only examples in the
             # right one, plus a plain reminder.
-            msgs = prompt.build_messages(sess.summary(), sess.history, text, lang, HISTORY_TURNS,
-                                         sess.now_line(), pictures=body.pictures,
-                                         strict_lang=wrong_lang, gender=gender,
-                                         note=guard.note(heard_as), player=sess.player)
+            msgs, level = _fitting(
+                lambda **kw: prompt.build_messages(
+                    sess.summary(), sess.history, text, lang, **{"max_history": HISTORY_TURNS, **kw},
+                    now=sess.now_line(), pictures=body.pictures, strict_lang=wrong_lang,
+                    gender=gender, note=guard.note(heard_as), player=sess.player),
+                TURN_TOKENS, tight, refused)
             try:
                 # The second try runs a little cooler, which usually fixes a malformed answer.
                 written, wrong_lang = "", False
-                async with aclosing(llm.chat_stream(msgs, SCHEMAS[body.pictures],
+                async with aclosing(llm.chat_stream(msgs, SCHEMAS[body.pictures], max_tokens=TURN_TOKENS,
                                                     temperature=None if attempt == 0 else 0.5,
                                                     model=body.model)) as stream:
                     async for piece in stream:
@@ -503,6 +573,9 @@ async def _turn_events(body: TurnIn):
                 error = "the model took too long"
                 log.warning("turn attempt %d failed: %s", attempt + 1, error)
                 break
+            except ContextFull as e:
+                error = f"the prompt did not fit the model's context ({e})"[:200]
+                tight, refused = level, msgs     # the next try is shorter
             except Exception as e:  # noqa: BLE001 - the dream must never stall
                 error = f"{type(e).__name__}: {e}"[:200]
             if first and early is None:
@@ -531,6 +604,9 @@ async def _turn_events(body: TurnIn):
         moved = bool(out.backdrop) and lexicon.travels(text)
         sess.remember("user", text)
         change = sess.apply(out, mentioned=along, moved=moved)
+        # what the player's own words named comes clear at once on the page; the rest the
+        # dreamer still has to understand
+        change["named"] = sorted(_named(sess, text) & set(sess.things))
         if sess.voice == "neutral":
             sess.voice = hebrew.self_gender(out.reply) or "neutral"   # its words chose a gender
         reply = out.reply
@@ -595,14 +671,28 @@ async def turn_stream(body: TurnIn):
 
 
 # --------------------------------------------------------------------------- the director
-async def _direction(sess, pictures: bool) -> dict:
-    msgs = prompt.direction_messages(sess.summary(), sess.history, sess.lang, sess.now_line(),
-                                     pictures=pictures)
-    written = ""
-    async with aclosing(llm.chat_stream(msgs, DIRECTION_SCHEMA, max_tokens=300, temperature=0.75)) as stream:
-        async for piece in stream:
-            written += piece
-    return parse_json_loose(written)
+async def _direction(sess, pictures: bool) -> tuple[dict, str]:
+    ids, stages = list(sess.things), [sess.layer, *sess.onward()]
+    schema = direction_schema(ids, stages)
+
+    def build(**kw):
+        return prompt.direction_messages(sess.summary(), sess.history, sess.lang, sess.now_line(),
+                                         pictures=pictures, ids=ids, stages=stages, **kw)
+    level, refused = 0, None
+    while True:
+        msgs, level = _fitting(build, DIRECTION_TOKENS, level, refused)
+        written = ""
+        try:
+            async with aclosing(llm.chat_stream(msgs, schema, max_tokens=DIRECTION_TOKENS,
+                                                temperature=0.75)) as stream:
+                async for piece in stream:
+                    written += piece
+        except ContextFull:
+            if level >= len(SHORTER) - 1:
+                raise
+            refused = msgs                     # shorter, and the estimate is more careful now
+            continue
+        return parse_json_loose(written), written
 
 
 @app.post("/direct")
@@ -614,6 +704,7 @@ async def direct(body: DirectIn):
     if sess is None or sess.ended or sess.turn == 0:
         return {"next": [], "skipped": True}
     if not await _wait_ready(1):
+        _missed(sess.id, f"the model is {llm.state}")
         raise HTTPException(503, detail={"state": llm.state})
     at_turn = sess.turn
     old = directing.pop(sess.id, None)
@@ -622,21 +713,34 @@ async def direct(body: DirectIn):
     task = asyncio.create_task(_direction(sess, body.pictures))
     directing[sess.id] = task
     try:
-        raw = await task
+        raw, written = await task
     except asyncio.CancelledError:
         if asyncio.current_task().cancelling():
             raise                              # the caller went away
+        _missed(sess.id, "the player spoke first")
         return JSONResponse({"interrupted": True}, status_code=409)
     except Exception as e:  # noqa: BLE001 - a quiet minute can always be skipped
-        log.warning("director failed: %s: %s", type(e).__name__, e)
+        _missed(sess.id, f"{type(e).__name__}: {e}")
         return JSONResponse({"error": f"{type(e).__name__}"}, status_code=502)
     finally:
         if directing.get(sess.id) is task:
             directing.pop(sess.id, None)
     if sess.turn != at_turn:                   # a turn came in between: this minute is past
+        _missed(sess.id, "a turn came in between")
         return {"next": [], "stale": True}
+    if not raw:
+        _missed(sess.id, "unreadable answer", written)
     async with locks[sess.id]:
         result = sess.apply_direction(parse_direction(raw, set(sess.things)))
         store.save(sess)
-    recent.append({"time": round(time.time()), "session": sess.id, "direction": raw})
+    recent.append({"time": round(time.time()), "session": sess.id, "direction": raw,
+                   "latency_s": llm.last_latency, "tokens_per_s": llm.last_tokens_per_s})
+    log.info("quiet minute for %s: layer %s, %d beats", sess.id[:8], result["stage"], len(result["next"]))
     return result
+
+
+def _missed(session: str, why: str, written: str = "") -> None:
+    """A quiet minute that came to nothing, kept where /debug/recent and /debug/log show it."""
+    log.warning("quiet minute for %s missed: %s", session[:8], why[:300])
+    recent.append({"time": round(time.time()), "session": session, "direction_missed": why[:300],
+                   **({"written": written[-600:]} if written else {})})

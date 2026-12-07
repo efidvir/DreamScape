@@ -82,8 +82,42 @@ EFFECTS = ["none", "sparkle", "flash", "ripple", "warp", "ascend", "darken", "bl
 # What the dream does by itself between the player's words, slowly (the page acts it out):
 # beings meet, follow, play and rest; objects change shape and light.
 ACTIONS = ["approach", "circle", "follow", "flee", "wander", "rest", "play", "look", "rise", "sink",
-           "return", "grow", "shrink", "stretch", "melt", "spin", "glow", "dim"]
+           "return", "lead", "leave", "reveal", "grow", "shrink", "stretch", "melt", "spin", "glow", "dim"]
+
+# The whole adventure: layers of a dream, after Superliminal's chapters, each a state of mind
+# with its own trick of perception. They are not maps: whatever place the player makes takes
+# on the layer's look and tricks. Descent (induction, optical), two or three trials chosen
+# to fit the story, the void, and the return to waking. No turn or time limit: the director
+# moves on one layer at a time, only when the story has truly got there.
+ARC = ["induction", "optical", "doubles", "dollhouse", "blackout", "labyrinth", "whitespace", "retrospect", "awakening"]
+TRIALS = ("doubles", "dollhouse", "blackout", "labyrinth")
+ARC_WORDS = {
+    "induction": "You have just woken inside the dream and know nothing: not where you are, nor why. The player's voice, from outside the dream, is your guide.",
+    "optical": "Things are not what they seem: size and distance trick the eye, a far mountain may be a pebble up close, scattered shapes form a picture only from the right angle. Seeing differently is how to go on.",
+    "doubles": "Things multiply: doubles and copies appear, and you must find which one is true, or learn that more than one can be.",
+    "dollhouse": "Scale shifts: you grow or shrink, houses become rooms and rooms become worlds.",
+    "blackout": "Darkness falls: the mind fills the unknown with fears, and each one, seen in the light, turns out gentle or harmless.",
+    "labyrinth": "The way loops: the same place keeps coming back until you choose to go on, through it and not around.",
+    "whitespace": "An endless white void, fragments of earlier places drifting in it. Here you understand what the dream has been about.",
+    "retrospect": "Earlier places come back, changed and smaller; seen again, they mean something new. You look back on the journey.",
+    "awakening": "Dawn and catharsis: warmth, reunion and peace. You are waking, happily.",
+}
+# When the story has got through a layer and the dream may go on.
+ARC_READY = {
+    "induction": "the dreamer knows what it is and where it is",
+    "optical": "a trick of size, distance or angle has been seen through",
+    "doubles": "the true one among the doubles has been found, or all of them welcomed",
+    "dollhouse": "the dreamer has been both small and big and is at home in either",
+    "blackout": "a fear in the dark has turned gentle in the light",
+    "labyrinth": "the dreamer has chosen to go on, through the loop",
+    "whitespace": "the dreamer has understood what the dream is about",
+    "retrospect": "the earlier places have been seen again with new eyes",
+    "awakening": "the dream has closed warmly",
+}
 QUEST_STEPS = 6          # a quest's progress runs from 0 to this
+# The dream's pace through its layers, in answers: after LAYER_PACE the dream state names where
+# it can go on, after LAYER_LONG it asks for the move, after LAYER_MAX the dream moves by itself.
+LAYER_PACE, LAYER_LONG, LAYER_MAX = 3, 8, 12
 VOICES = ["neutral", "female", "male"]
 
 # Sensible defaults when the model leaves something vague.

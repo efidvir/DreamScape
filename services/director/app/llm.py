@@ -14,8 +14,12 @@ log = logging.getLogger("director.llm")
 THINKING_MODELS = re.compile(r"qwen3|qwq|deepseek-r1|magistral|thinking|gpt-oss|gemma4|dictalm", re.I)
 
 
+class ContextFull(Exception):
+    """Ollama refused a prompt longer than the model's context: send a shorter one."""
+
+
 class Ollama:
-    def __init__(self, base_url: str, model: str, keep_alive: str = "2h", num_ctx: int = 4096,
+    def __init__(self, base_url: str, model: str, keep_alive: str = "2h", num_ctx: int = 8192,
                  temperature: float = 0.8, timeout: float = 90.0, num_thread: int = 0):
         self.base_url = base_url.rstrip("/")
         self.model = model
@@ -25,6 +29,9 @@ class Ollama:
         except (TypeError, ValueError):
             self.keep_alive = keep_alive
         self.num_ctx = num_ctx
+        # Characters per token of a prompt, kept on the safe side (English and JSON run near
+        # 3.8, Hebrew lower); it drops further whenever Ollama finds a prompt too long.
+        self.chars_per_token = 3.2
         # CPU threads for the parts of a model that run on the processor (0: Ollama decides).
         self.num_thread = num_thread
         self.temperature = temperature
@@ -193,6 +200,19 @@ class Ollama:
             body["think"] = False
         return body
 
+    def fits(self, messages: list[dict], max_tokens: int) -> bool:
+        """Whether these messages leave room for an answer of max_tokens in the context."""
+        chars = sum(len(m.get("content") or "") for m in messages)
+        return chars / self.chars_per_token + 6 * len(messages) + max_tokens + 64 <= self.num_ctx
+
+    def _refused(self, r: httpx.Response) -> Exception:
+        text = r.text[:300]
+        if r.status_code == 400 and "context length" in text:
+            self.chars_per_token = max(2.0, self.chars_per_token * 0.85)
+            return ContextFull(text)
+        return httpx.HTTPStatusError(f"Ollama answered {r.status_code}: {text}",
+                                     request=r.request, response=r)
+
     def _measure(self, data: dict, t0: float) -> None:
         self.last_latency = round(time.perf_counter() - t0, 2)
         if data.get("eval_count") and data.get("eval_duration"):
@@ -206,7 +226,8 @@ class Ollama:
         t0 = time.perf_counter()
         r = await self._client.post(f"{self.base_url}/api/chat",
                                     json=self._body(messages, schema, max_tokens, temperature))
-        r.raise_for_status()
+        if r.is_error:
+            raise self._refused(r)
         data = r.json()
         self._measure(data, t0)
         return parse_json_loose((data.get("message") or {}).get("content", ""))
@@ -217,7 +238,9 @@ class Ollama:
         t0 = time.perf_counter()
         body = self._body(messages, schema, max_tokens, temperature, stream=True, model=model)
         async with self._client.stream("POST", f"{self.base_url}/api/chat", json=body) as r:
-            r.raise_for_status()
+            if r.is_error:                  # Ollama says why in the body
+                await r.aread()
+                raise self._refused(r)
             async for line in r.aiter_lines():
                 if not line.strip():
                     continue

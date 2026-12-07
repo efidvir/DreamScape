@@ -1,6 +1,7 @@
 // The dream between the player's words: time goes on. Every quarter of a minute or so one
-// small thing happens: a being goes to another, circles it, follows it, plays or rests; an
-// object glows, grows, shrinks, stretches, melts or spins. The storyteller's director writes
+// small thing happens: a being goes to another, circles it, follows it, plays or rests,
+// leads the way or goes off on its own; an object glows, grows, shrinks, stretches, melts or
+// spins. The storyteller's director writes
 // these for the story (see services/director /direct); when it has nothing to say, the
 // dream invents a gentle one from what is there. The camera goes to look each time.
 
@@ -12,7 +13,7 @@ const SCENERY = new Set(['tree', 'flower', 'mushroom', 'rock', 'water', 'house',
 const MOVES = ['approach', 'approach', 'circle', 'play', 'follow', 'rest', 'wander', 'look'];
 const CHANGES = ['glow', 'spin', 'grow', 'shrink', 'stretch', 'melt', 'rise'];
 export const MOVING = new Set(['approach', 'circle', 'follow', 'flee', 'wander', 'rest', 'play', 'look', 'rise',
-  'sink', 'return']);
+  'sink', 'return', 'lead', 'leave']);
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
@@ -54,6 +55,10 @@ export class Life {
     const scenery = all.filter((e) => SCENERY.has(this.kindOf(e)));
     const fresh = (list) => list.filter((e) => e.id !== this.last).concat(list).slice(0, Math.max(1, list.length));
     const r = Math.random();
+    // in the optical layer, now and then a thing is seen whole only from the right place
+    if (this.world.layer === 'optical' && things.length + beings.length && Math.random() < 0.3) {
+      return { who: pick([...things, ...beings]).id, does: 'reveal', to: '' };
+    }
     if (beings.length && r < 0.6) {
       const who = pick(fresh(beings));
       const others = [...beings, ...things].filter((e) => e !== who);
@@ -83,7 +88,18 @@ export class Life {
     const to = b.to ? this.find(b.to) : null;
     // Scenery does not walk: a move asked of it becomes a change of light.
     const does = SCENERY.has(this.kindOf(who)) && MOVING.has(b.does) ? 'glow' : b.does;
+    if (does === 'leave' && who === this.world.self) return;          // the dreamer never leaves
+    if (does === 'reveal') {                      // a jumble that only makes sense from one place
+      if (who === this.world.self) return;
+      const V = who.reveal(t, this.world.dream.camera.position);
+      setTimeout(() => this.world.dream.frameFrom(V, who.position, 7), 1800);
+      who.known = Math.min(1, who.known + 0.3);
+      this.last = who.id;
+      return;
+    }
     who.act(does, to === who ? null : to, t, 24);
+    // A being going its own way walks off and is gone from the dream (it may come back later).
+    if (does === 'leave') who.leaving = t + 9;
     this.last = who.id;
     // The camera goes to look: at both when one goes to another, now and then from afar.
     this.count++;

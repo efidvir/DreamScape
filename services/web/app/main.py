@@ -9,7 +9,7 @@ import os
 import re
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -33,6 +33,27 @@ class _QuietHealth(logging.Filter):
 
 
 logging.getLogger("uvicorn.access").addFilter(_QuietHealth())
+
+
+class _LogRing(logging.Handler):
+    """The last log lines, kept in memory for /debug/log (tuning the game on a live machine,
+    where the container logs are out of reach)."""
+
+    def __init__(self, size: int = 300):
+        super().__init__(logging.INFO)
+        self.lines: deque[str] = deque(maxlen=size)
+        self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.lines.append(self.format(record))
+        except Exception:  # noqa: BLE001 - logging must never break the game
+            pass
+
+
+LOG_RING = _LogRing()
+for _name in ("", "uvicorn.error"):
+    logging.getLogger(_name).addHandler(LOG_RING)
 
 DIRECTOR_URL = os.environ.get("DIRECTOR_URL", "http://director:9010").rstrip("/")
 VOICE_URL = os.environ.get("VOICE_URL", "http://voice:9020").rstrip("/")
@@ -432,6 +453,7 @@ class Dreamer:
                 if d.get("scene"):
                     await self.send({"type": "scene", "scene": d["scene"], "added": d.get("added", []),
                                      "changed": d.get("changed", []), "removed": d.get("removed", []),
+                                     "named": d.get("named", []),
                                      "effect": d.get("effect", "none"), "ending": d.get("ending", False)})
                 full = d.get("reply", "")
                 if early is None:
@@ -485,21 +507,25 @@ class Dreamer:
     async def _direct(self, delay: float):
         await asyncio.sleep(delay)
         if self.busy or not monitor.ready("director"):
+            log.info("quiet minute for %s waits: %s", self.session[:8],
+                     "a turn is running" if self.busy else "the storyteller is not ready")
             return
         self.directed_at = time.time()
         try:
             r = await http.post(f"{DIRECTOR_URL}/direct", timeout=60,
                                 json={"session_id": self.session, "pictures": monitor.ok("imagery")})
-            if r.status_code != 200:
-                return                      # interrupted by the player, or nothing to do
+            if r.status_code != 200:        # interrupted by the player, or nothing to do
+                log.info("quiet minute for %s: %s %s", self.session[:8], r.status_code, r.text[:200])
+                return
             d = r.json()
         except Exception as e:  # noqa: BLE001 - a quiet minute can always be skipped
-            log.info("director's minute skipped: %s", e)
+            log.info("quiet minute for %s skipped: %s: %s", self.session[:8], type(e).__name__, e)
             return
         if d.get("next") or d.get("quest") or d.get("fulfilled"):
             await self.send({"type": "beats", "next": d.get("next", []), "quest": d.get("shown") or "",
                              "progress": d.get("progress", 0), "steps": d.get("steps", 6),
-                             "fulfilled": bool(d.get("fulfilled"))})
+                             "fulfilled": bool(d.get("fulfilled")), "stage": d.get("stage", ""),
+                             "left": d.get("left", [])})
 
     async def transcribe(self, audio: bytes, mime: str, lang_hint: str | None) -> str | None:
         """The words heard, "" for silence, None when hearing failed."""
@@ -691,7 +717,7 @@ async def status():
 async def debug_director(path: str, request: Request):
     """Pass-through to the director's /debug/* endpoints: model trials and downloads."""
     if path.split("/")[0] not in ("pull", "loaded", "turn", "recent", "unload", "release", "model",
-                                    "models", "threads"):
+                                    "models", "threads", "context", "log"):
         return JSONResponse({"error": "unknown debug path"}, status_code=404)
     url = f"{DIRECTOR_URL}/debug/{path}"
     try:
@@ -763,6 +789,12 @@ async def debug_imagery():
         return JSONResponse(r.json(), status_code=r.status_code)
     except Exception as e:  # noqa: BLE001
         return JSONResponse({"error": f"{type(e).__name__}: {e}"}, status_code=502)
+
+
+@app.get("/api/debug/log")
+async def debug_log():
+    """The web's last log lines, oldest first (the storyteller's: /api/debug/director/log)."""
+    return list(LOG_RING.lines)
 
 
 @app.get("/api/debug/recent")

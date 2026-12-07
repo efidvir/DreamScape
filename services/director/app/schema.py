@@ -83,20 +83,26 @@ def turn_schema(pictures: bool = True) -> dict:
     return {"type": "object", "properties": {k: props[k] for k in order}, "required": order}
 
 
-def direction_schema() -> dict:
-    """What the dream's quiet director writes between turns (see prompt.direction_message)."""
+def direction_schema(ids: list[str] | None = None, stages: list[str] | None = None) -> dict:
+    """What the dream's quiet director writes between turns (see prompt.direction_message).
+    With the ids of the beings and things in the dream, and the layers it may be in next,
+    the model can only name what is really there and only go where the dream may go."""
+    who = _enum(["self", *ids]) if ids is not None else {"type": "string"}
+    to = _enum(["", "self", *ids]) if ids is not None else {"type": "string"}
     beat = {"type": "object",
-            "properties": {"who": {"type": "string"}, "does": _enum(vocab.ACTIONS), "to": {"type": "string"}},
+            "properties": {"who": who, "does": _enum(vocab.ACTIONS), "to": to},
             "required": ["who", "does", "to"]}
-    want = {"type": "object", "properties": {"id": {"type": "string"}, "want": {"type": "string"}},
+    want = {"type": "object", "properties": {"id": _enum(ids) if ids else {"type": "string"},
+                                             "want": {"type": "string"}},
             "required": ["id", "want"]}
     return {"type": "object",
-            "properties": {"quest": {"type": "string"}, "shown": {"type": "string"},
+            "properties": {"stage": _enum(stages or vocab.ARC), "destination": {"type": "string"},
+                           "quest": {"type": "string"}, "shown": {"type": "string"},
                            "progress": {"type": "integer", "minimum": 0, "maximum": vocab.QUEST_STEPS},
                            "wants": {"type": "array", "items": want, "maxItems": 3},
                            "next": {"type": "array", "items": beat, "minItems": 1, "maxItems": 4},
                            "hint": {"type": "string"}},
-            "required": ["quest", "shown", "progress", "wants", "next", "hint"]}
+            "required": ["stage", "destination", "quest", "shown", "progress", "wants", "next", "hint"]}
 
 
 # --------------------------------------------------------------------------- parsing
@@ -229,6 +235,8 @@ def parse_turn(raw: dict) -> TurnOutput:
 
 @dataclass
 class Direction:
+    stage: str = ""
+    destination: str = ""
     quest: str = "same"
     shown: str = ""
     progress: int | None = None
@@ -237,14 +245,21 @@ class Direction:
     hint: str = ""
 
 
+# A count the model copies from the dream state into the quest's words ("(2/6)", "(1 of 6 done)").
+_COUNT = re.compile(r"\s*[(\[]\s*\d+\s*(?:/|of|מתוך)\s*\d+[^)\]]*[)\]]\s*$")
+
+
 def parse_direction(raw: dict, ids: set[str]) -> Direction:
     """The director's answer, kept to the beings and things that are really there."""
     if not isinstance(raw, dict):
         raw = {}
     d = Direction()
+    d.stage = _pick(raw.get("stage"), vocab.ARC, "")
+    dest = _str(raw.get("destination"), 140)
+    d.destination = "" if dest.lower() in ("same", "none", "unknown") else dest
     q = _str(raw.get("quest"), 120)
     d.quest = "same" if q.lower() in ("same", "") and raw.get("quest") != "" else q
-    d.shown = _str(raw.get("shown"), 80)
+    d.shown = _COUNT.sub("", _str(raw.get("shown"), 80)).strip()
     try:
         d.progress = max(0, min(vocab.QUEST_STEPS, int(raw.get("progress"))))
     except (TypeError, ValueError):

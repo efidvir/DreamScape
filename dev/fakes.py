@@ -115,6 +115,7 @@ QUEST = {"English": ("find the hidden light", "Find the hidden light"),
 BEINGS = {"fairy", "butterfly", "bird", "fish", "cat", "dog", "wolf", "horse", "dragon", "person",   # as in
           "ghost", "fireflies", "spaceship", "boat", "orb", "lantern"}                           # life.js
 MOVES = ["approach", "circle", "play", "follow", "rest", "wander"]
+ROUTE = ["induction", "optical", "blackout", "dollhouse", "whitespace", "retrospect", "awakening"]
 CHANGES = ["glow", "spin", "grow", "stretch", "shrink"]
 
 
@@ -140,7 +141,12 @@ def _direction_reply(messages: list[dict]) -> dict:
         to = next((b for b in beings[k + 1:] + beings[:k] if b != who), "")
         nxt.append({"who": who, "does": MOVES[(n + k) % len(MOVES)], "to": to})
     quest, shown = QUEST[language]
-    return {"quest": quest, "shown": shown, "progress": (int(done.group(1)) if done else 0) + 1,
+    # the dream's layers, one further each time (the story's own rules decide when it may go)
+    layer = re.search(r"The dream's layer: (\w+)", last)
+    here = layer.group(1) if layer else "induction"
+    nxt_layer = ROUTE[min(len(ROUTE) - 1, ROUTE.index(here) + 1)] if here in ROUTE else "optical"
+    return {"stage": nxt_layer, "destination": "the light that sang you to sleep",
+            "quest": quest, "shown": shown, "progress": (int(done.group(1)) if done else 0) + 1,
             "wants": [{"id": b, "want": "to show the way"} for b in beings[:1] if b != "self"],
             "next": nxt, "hint": "Something glows softly at the edge of the dream."}
 

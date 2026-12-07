@@ -9,7 +9,7 @@ os.environ["DATA_DIR"] = tempfile.mkdtemp(prefix="dreams-")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import main, prompt  # noqa: E402
+from app import main, prompt, vocab  # noqa: E402
 from app.schema import parse_turn, turn_schema  # noqa: E402
 from app.story import SessionStore  # noqa: E402
 
@@ -716,6 +716,77 @@ def test_a_quest_grows_step_by_step_and_is_celebrated():
     assert not s.fulfilled                                                   # celebrated once
 
 
+def test_the_dream_goes_down_through_its_layers_and_wakes_happily():
+    from app.schema import Direction, parse_direction
+    from app.story import Session
+    s = Session(id="arc-1")
+    s.turn = 3
+
+    def go(layer, **kw):
+        s.turn += 2
+        return s.apply_direction(Direction(stage=layer, **kw))["stage"]
+
+    s.turn -= 2
+    assert go("whitespace", destination="the lighthouse of your childhood") == "induction"   # no leaps
+    assert s.destination == "the lighthouse of your childhood"
+    assert "know nothing" in s.summary() and "lighthouse" in s.summary()
+    assert go("optical", destination="another idea") == "optical"
+    assert s.destination == "the lighthouse of your childhood"                 # chosen once
+    s.turn -= 1
+    assert go("blackout") == "optical"                                       # not twice in a row
+    assert go("blackout") == "blackout"
+    assert go("whitespace") == "blackout"                                    # one trial is not enough
+    assert go("dollhouse") == "dollhouse"
+    assert go("blackout") == "dollhouse"                                     # a trial once
+    assert go("whitespace") == "dollhouse"                                   # waits for a finished quest
+    s.quests_done = 1
+    assert go("whitespace") == "whitespace"
+    assert "What it was about all along: the lighthouse" in s.summary()
+    assert go("optical") == "whitespace"                                     # no going back down
+    assert go("retrospect") == "retrospect"
+    assert go("awakening") == "retrospect"                                   # the second quest first
+    s.quests_done = 2
+    assert go("awakening") == "awakening"
+    assert "happy ending" in s.summary() and "set ending to true" in s.summary()
+    assert s.visited == ["induction", "optical", "blackout", "dollhouse", "whitespace", "retrospect", "awakening"]
+    d = parse_direction({"stage": "somewhere", "destination": "same", "next": []}, set())
+    assert d.stage == "" and d.destination == ""
+
+
+def test_the_dream_state_says_where_the_dream_can_go_on_to():
+    from app.story import Session
+    s = Session(id="pace-1")
+    s.turn = 1
+    assert "layer: induction, for 1 answer now" in s.summary() and "can go on to" not in s.summary()
+    s.turn = 3
+    assert "The dream can go on to optical once the dreamer knows what it is and where it is." in s.summary()
+    s.layer, s.arc_turn, s.visited = "optical", 3, ["induction", "optical"]
+    s.turn = 6
+    assert "can go on to doubles or dollhouse or blackout or labyrinth once a trick of size" in s.summary()
+    s.layer, s.visited = "labyrinth", ["induction", "optical", "doubles", "labyrinth"]
+    assert "can go on to dollhouse or blackout once the dreamer has chosen" in s.summary()   # the void needs a quest
+    s.quests_done = 1
+    assert "can go on to dollhouse or blackout or whitespace once" in s.summary()
+    s.layer, s.quests_done = "retrospect", 1
+    assert "can go on to" not in s.summary()                               # waking needs a second quest
+
+
+def test_a_side_character_goes_its_own_way_and_may_come_back():
+    from app.schema import Direction, TurnOutput, ThingSpec, parse_direction
+    from app.story import Session
+    s = Session(id="leave-1")
+    fox = {"id": "red-fox", "kind": "wolf", "label": "red fox", "color": "", "size": "small",
+           "count": 1, "where": "near", "motion": "walk", "born": 1}
+    s.things = {"red-fox": dict(fox)}
+    d = parse_direction({"next": [{"who": "red-fox", "does": "leave", "to": ""},
+                                  {"who": "self", "does": "leave", "to": ""}]}, set(s.things))
+    r = s.apply_direction(d)
+    assert r["left"] == ["red-fox"] and "red-fox" not in s.things           # the dreamer stays
+    assert "Gone their own way (they may come back): red fox." in s.summary()
+    s.apply(TurnOutput(reply="The fox is back!", add=[ThingSpec(id="red-fox", kind="wolf", label="red fox")]))
+    assert "red-fox" in s.things and not s.departed
+
+
 def test_the_director_writes_the_next_quiet_minute(client, monkeypatch):
     plan = {"quest": "help the fox find its den", "shown": "help the fox home", "progress": 1,
             "wants": [{"id": "red-fox", "want": "to find its den"}],
@@ -785,3 +856,97 @@ def test_the_player_interrupts_the_director(client, monkeypatch):
     t.join(10)
     assert r.json()["reply"] == "Hello again."
     assert out["r"].status_code == 409
+
+
+def test_a_long_dream_still_fits_the_models_context(client, monkeypatch):
+    """However long the story grows, the prompt leaves the answer room in the model's
+    context; when Ollama still finds a prompt too long, the next try is shorter. The quiet
+    minute does the same."""
+    from app.llm import ContextFull
+    monkeypatch.setattr(main.llm, "num_ctx", 4608)
+    monkeypatch.setattr(main.llm, "chars_per_token", 3.2)
+    fake = FakeLLM([OCEAN] + [{"reply": f"The waves roll on, wave after wave, number {i}."} for i in range(10)])
+    monkeypatch.setattr(main.llm, "chat_stream", fake)
+    sid = "context-1"
+    client.post("/session", json={"session_id": sid, "lang": "en"})
+    for i in range(11):
+        client.post("/turn", json={"session_id": sid, "text": "the sea goes on and on without end " * 12 + str(i)})
+    assert len(fake.calls) == 11
+    assert all(main.llm.fits(c, main.TURN_TOKENS) for c in fake.calls)
+    full = prompt.build_messages(main.store.get(sid).summary(), main.store.get(sid).history, "where am I?", "en")
+    assert not main.llm.fits(full, main.TURN_TOKENS)          # the whole story would not have fit
+
+    too_long = ContextFull('{"error":"the prompt is longer than the context length"}')
+    fake = FakeLLM([too_long, {"reply": "Still here, in the endless sea."}])
+    monkeypatch.setattr(main.llm, "chat_stream", fake)
+    r = client.post("/turn", json={"session_id": sid, "text": "where am I?"}).json()
+    assert r["reply"] == "Still here, in the endless sea." and not r["fallback"]
+    size = [sum(len(m["content"]) for m in c) for c in fake.calls]
+    assert size[1] < size[0]
+
+    plan = {"stage": "induction", "destination": "the shore of home", "quest": "", "shown": "",
+            "progress": 0, "wants": [], "next": [{"who": "self", "does": "wander", "to": ""}], "hint": ""}
+    fake = FakeLLM([too_long, plan])
+    monkeypatch.setattr(main.llm, "chat_stream", fake)
+    monkeypatch.setattr(main.llm, "num_ctx", 5632)      # the director's craft takes more room
+    r = client.post("/direct", json={"session_id": sid}).json()
+    assert r["next"] == [{"who": "self", "does": "wander", "to": ""}]
+    size = [sum(len(m["content"]) for m in c) for c in fake.calls]
+    assert size[1] < size[0]
+    assert main.store.get(sid).destination == "the shore of home"
+
+
+def test_ollama_saying_the_prompt_is_too_long_makes_the_estimate_careful():
+    import httpx
+    from app.llm import ContextFull, Ollama
+    o = Ollama("http://x", "m", num_ctx=4096)
+    before = o.chars_per_token
+    req = httpx.Request("POST", "http://x/api/chat")
+    err = o._refused(httpx.Response(400, request=req, json={
+        "error": "the prompt is longer than the context length currently available to the model"}))
+    assert isinstance(err, ContextFull) and o.chars_per_token < before
+    other = o._refused(httpx.Response(500, request=req, text="boom"))
+    assert isinstance(other, httpx.HTTPStatusError) and "500" in str(other)
+
+
+def test_the_director_can_only_name_what_is_there_and_go_where_the_dream_may_go():
+    from app.schema import direction_schema
+    schema = direction_schema(["red-fox", "white-owl"], ["optical", "doubles", "blackout"])
+    plan = {"stage": "doubles", "destination": "home", "quest": "same", "shown": "", "progress": 1,
+            "wants": [{"id": "red-fox", "want": "to play"}],
+            "next": [{"who": "red-fox", "does": "lead", "to": ""}, {"who": "self", "does": "follow", "to": "red-fox"}],
+            "hint": "The fox runs ahead."}
+    jsonschema.validate(plan, schema)
+    for bad in ({**plan, "stage": "whitespace"},
+                {**plan, "next": [{"who": "giant-cat", "does": "rest", "to": ""}]},
+                {**plan, "wants": [{"id": "fireflies", "want": "to glow"}]}):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad, schema)
+    last = prompt.direction_messages("s", [], "en", ids=["red-fox", "white-owl"],
+                                     stages=["optical", "doubles", "blackout"])[-1]["content"]
+    assert 'stage: "doubles" or "blackout" once a trick of size, distance or angle has been seen through; until then "optical".' in last
+    assert "who: one of self, red-fox, white-owl;" in last
+
+
+def test_a_dream_reaches_its_happy_ending_even_with_a_storyteller_that_never_moves_on():
+    from app.schema import Direction
+    from app.story import Session
+    s = Session(id="stuck-1")
+    answers = 0
+    while s.layer != "awakening" and answers < 200:
+        s.turn += 1
+        answers += 1
+        if s.turn - s.arc_turn == vocab.LAYER_LONG and s.onward():
+            assert "let the story carry it on to" in s.summary()
+        s.apply_direction(Direction(stage=s.layer))          # the storyteller keeps the layer
+    assert s.layer == "awakening" and s.quests_done == 0
+    assert s.visited == ["induction", "optical", "doubles", "dollhouse", "blackout", "whitespace",
+                         "retrospect", "awakening"]
+    assert answers <= 7 * vocab.LAYER_MAX
+
+
+def test_the_quest_on_screen_carries_no_count():
+    from app.schema import parse_direction
+    for shown in ("Find the lost song (0/6)", "Find the lost song (1 of 6 done)", "Find the lost song"):
+        assert parse_direction({"shown": shown}, set()).shown == "Find the lost song"
+    assert parse_direction({"shown": "למצוא את השיר (2 מתוך 6)"}, set()).shown == "למצוא את השיר"

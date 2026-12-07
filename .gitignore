@@ -19,6 +19,7 @@ generated_media/
 data/
 cache/
 dev/shots/
+dev/look-demo.log
 
 # Editors and leftovers
 .history/

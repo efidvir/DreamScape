@@ -40,8 +40,17 @@ The dream keeps living while you are quiet, the way a game master keeps a table 
 - **Who comes along.** When the dream moves to a new place, the storyteller lists who comes with you, and so do your words: "the reindeer and I walk away" brings the reindeer, and "we go together" brings whoever the last exchange was about. Trees, houses and other scenery belong to their place. A journey the storyteller paints as a new place counts as one even when it is the same kind of place.
 - **The quiet minute.** A few seconds after each answer, the director asks the same model in the background what happens next: the dream's quest, what each being wants, and two to four beats (who does what, to whom). The page acts them out slowly over the next minute: beings approach, circle, follow, play and rest; things glow, grow, stretch, melt and spin; the camera glides to watch each beat and drifts there. When the plan runs out and you are still quiet, the page asks for more, at most every 40 seconds and for ten minutes after your last words. Your words come first: speaking stops the director's minute, and the camera comes back to the dreamer.
 - **The quest.** As soon as the story suggests something to find or reach, the director names it as a quest, shown faintly in the corner with six steps. Each answer that moves toward it fills one or two steps; the last one is celebrated in the next answer, and a new wish may follow.
+- **Side characters have their own will.** Now and then one leads the way, goes off on an errand of its own and leaves the dream for a while, or comes back; the player shapes the dream and the storyteller guides it too.
+- **Layers of the dream.** After Superliminal, whose chapters are dream layers with a trick of perception each, the whole dream is one slow adventure: down from *induction* (knowing nothing; your voice guides) and *optical* (sizes and distances deceive; a thing snaps together only from one place), through two or three trials (*doubles*, *dollhouse*, *blackout*, *labyrinth*), to *whitespace*, a white void where the dreamer understands what the dream was about, and back up through *retrospect* to the *awakening*, a happy ending. A layer is a state of mind: whatever place you make takes on its look and its trick. There is no time limit; the director moves on one layer at a time when the story has got there. After a few answers in a layer the dream state names where it can go next, and after twelve the dream moves on by itself, so every dream finds its way to the waking.
 
-The craft comes from interactive drama and tabletop play: Façade's drama manager, which picks the next dramatic beat to shape the story's arc ([Mateas and Stern](https://users.soe.ucsc.edu/~michaelm/tenurereview/publications/mateas-tidse2003.pdf)); progress clocks from Blades in the Dark ([rules](https://roll20.net/compendium/BITD/Rules:Progress%20clocks)); a game master's habits of situations over plots and "yes, and" ([game-facilitator skill](https://skills.sh/jwynia/agent-skills/game-facilitator)); characters that plan their own day ([Generative Agents](https://arxiv.org/abs/2304.03442)); and an LLM drama manager kept on track by storylets ([Dramamancer](https://arxiv.org/abs/2601.18785)).
+### How the dream looks
+
+- **Clarity follows understanding.** The dream starts hazy and comes clear layer by layer. A thing the dreamer has not understood stays loose and blurred and comes clear as it is named and watched; what lies outside the dream's attention melts away. Now and then a lucid moment sharpens everything, or a fog rolls over the mind.
+- **Everything moves.** The sea rolls on Gerstner waves, with brush strokes riding the swell, foam on the crests, the glitter path of the sun or moon and spray from breaking crests and rocks. A painted place keeps moving too: its water rolls and glitters, its sky drifts, its leaves sway, and every stroke shimmers like a hand-painted film.
+- **A new place on every visit.** Every visit to a place is built from its own seed: another wind and swell, other colours, other rocks or none.
+- **Each layer has a look**: blackout's darkness with a pool of light where the dream looks, the white void, doubles' ghosting, the dollhouse's looming scale, retrospect's faded colours and the gold of the waking.
+
+The craft comes from interactive drama, tabletop play and Superliminal ([about the game](https://en.wikipedia.org/wiki/Superliminal)): Façade's drama manager, which picks the next dramatic beat to shape the story's arc ([Mateas and Stern](https://users.soe.ucsc.edu/~michaelm/tenurereview/publications/mateas-tidse2003.pdf)); progress clocks from Blades in the Dark ([rules](https://roll20.net/compendium/BITD/Rules:Progress%20clocks)); a game master's habits of situations over plots and "yes, and" ([game-facilitator skill](https://skills.sh/jwynia/agent-skills/game-facilitator)); characters that plan their own day ([Generative Agents](https://arxiv.org/abs/2304.03442)); and an LLM drama manager kept on track by storylets ([Dramamancer](https://arxiv.org/abs/2601.18785)).
 
 ## Run it
 
@@ -65,11 +74,12 @@ Browsers allow the microphone only on `localhost` or over HTTPS, so speak to the
 `docker-compose.override.yml` runs the web, storyteller and voice services straight from this folder and restarts each one when its code changes, so edits apply without rebuilding. Page files apply on the next page reload. Delete the file to run only the code baked into the images.
 
 - **http://localhost/api/status**: every service's heartbeat, as the page sees it.
-- **http://localhost/api/debug/recent**: the storyteller's last raw answers, and what the director filled in from the player's own words (see below).
+- **http://localhost/api/debug/recent**: the storyteller's last raw answers, and what the director filled in from the player's own words (see below). A quiet minute that came to nothing shows here too, with the reason.
+- **http://localhost/api/debug/log** and **/api/debug/director/log**: the last log lines of the web service and of the storyteller.
 - **http://localhost/api/debug/gpu**: video memory, load, clock, temperature and why the clock is held back, plus the processors' load.
 - **http://localhost/api/debug/tts?text=...&lang=he**: how long one sentence takes to synthesize.
 - **http://localhost/api/debug/director/models** and **/loaded**: the downloaded models with their sizes, and what is in memory now.
-- `POST /api/debug/director/turn` with `{"session_id", "text", "model"}` answers one turn with any downloaded model and reports its speed; `POST /api/debug/director/model` with `{"model"}` plays with another model until the next restart (`LLM_MODEL` makes it stick); `/pull` downloads one alongside, `/unload` frees one.
+- `POST /api/debug/director/turn` with `{"session_id", "text", "model"}` answers one turn with any downloaded model and reports its speed; `POST /api/debug/director/model` with `{"model"}` plays with another model until the next restart (`LLM_MODEL` makes it stick); `/pull` downloads one alongside, `/unload` frees one; `POST /api/debug/director/context` with `{"n": 8192}` tries another context length until the next restart (`LLM_NUM_CTX` makes it stick).
 
 ### When the model misses something
 
@@ -114,6 +124,7 @@ The dream page shares the graphics card with the storyteller, so while an answer
 | `TTS_SPEED` | `0.95` | Speaking pace |
 | `TTS_DEVICE` | `cuda` | The voice on the GPU: a Hebrew line in about 0.3 s against 1.3 s on the processor, so the dreamer starts talking about a second sooner. It falls back to the CPU by itself if the GPU runtime cannot start; `cpu` keeps it there. `POST /api/debug/voice/device` with `{"device": "cuda"}` or `"cpu"` switches a running game, to compare |
 | `TTS_GPU_MB` | `900` | Video memory the GPU voice may use |
+| `LLM_NUM_CTX` | `8192` | The storyteller's context in tokens: its instructions, examples, the dream so far and its answer. Each prompt is shortened to fit (older lines of the conversation go first), so a smaller value still works with less memory of the story; 8192 costs about 60 MB of video memory more than 4096 |
 | `LLM_NUM_THREAD` | `0` | Processor threads for the parts of the model that run on the CPU (0: Ollama decides) |
 | `IMAGERY_DEVICE` | `cpu` | Where the paintings are made on this machine: `cpu` keeps the graphics card for the storyteller and the voices (a thing takes a few seconds, a place a little longer); `cuda` for a card with 3 GB to spare, together with `IMAGERY_TORCH=cu126` (a 5 GB larger image) |
 | `IMAGERY_THREADS` | `0` | Processor threads for painting (0: half the processors, less two). Painting runs at a lower priority than everything else |
@@ -155,7 +166,7 @@ pip install -r services/web/requirements.txt -r services/director/requirements.t
 python dev/demo.py              # then open http://localhost:8080
 ```
 
-Say or type “you are a fairy in a dark forest”, “you build a spaceship and fly to the moon”, “there is a block of cheese”, “you eat it and become the god of the world”. `dev/fakes.py` lists more trigger words (dragon, castle, sea, cat, rain, snow…). `python dev/shots.py` drives that story in a headless browser and saves screenshots (first `pip install playwright` and `playwright install chromium`); `python dev/gallery.py` builds every thing and place and reports any errors.
+Say or type “you are a fairy in a dark forest”, “you build a spaceship and fly to the moon”, “there is a block of cheese”, “you eat it and become the god of the world”. `dev/fakes.py` lists more trigger words (dragon, castle, sea, cat, rain, snow…). `python dev/shots.py` drives that story in a headless browser and saves screenshots (first `pip install playwright` and `playwright install chromium`); `python dev/gallery.py` builds every thing and place and reports any errors; `python dev/look.py` starts the demo itself, says your own lines, steps through the dream's layers and prints shader errors.
 
 ## Project layout
 
@@ -193,4 +204,8 @@ Each service has its own tests: `cd services/<director|web|voice|imagery> && pip
 - The dream goes on between your words: a quiet director gives it a quest, gives each being a wish, and plans what happens next, and the page acts it out with moving beings, changing things and a travelling camera.
 - Beings follow the story from place to place: the storyteller and your words decide who comes along, and the rest stays behind.
 - The page draws at most 60 frames a second, and 30 while any answer is being written or while it waits behind another window, so a fast laptop screen leaves the graphics card to the storyteller.
+- The dream is one adventure through layers of a dream, after Superliminal, from not knowing where you are to a happy waking, with side characters who act on their own.
+- The sea and the painted places keep moving, every place is new on every visit, and clarity follows the dreamer's attention and understanding.
+- The storyteller works in a context of 8192 tokens, and every prompt is fitted to the context, so a long dream keeps its quiet minutes; the logs of the web service and the storyteller are readable from the browser.
+- `.claude/skills` holds two project skills, for the living graphics and for the storytelling; `dev/look.py` starts the GPU-free demo, says chosen lines, steps the dream and its layers in headless Chrome and saves pictures, to check shaders and looks.
 - The old Google service-account key files are gone from the tree. They are still in git history and on GitHub, so delete that key in the Google Cloud console.

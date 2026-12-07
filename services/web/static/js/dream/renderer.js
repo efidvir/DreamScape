@@ -16,10 +16,12 @@ const DreamShader = {
     tDiffuse: { value: null }, uTime: { value: 0 }, uHaze: { value: 0.8 }, uFlash: { value: 0 },
     uFlashColor: { value: new THREE.Color('#ffffff') }, uRipple: { value: 0 }, uWarp: { value: 0 },
     uDarken: { value: 0 }, uAspect: { value: 1.6 },
+    uSpot: { value: 0 }, uSpotC: { value: new THREE.Vector2(0.5, 0.5) }, uDouble: { value: 0 }, uRetro: { value: 0 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uTime, uHaze, uFlash, uRipple, uWarp, uDarken, uAspect; uniform vec3 uFlashColor;
+    uniform sampler2D tDiffuse; uniform float uTime, uHaze, uFlash, uRipple, uWarp, uDarken, uAspect, uSpot, uDouble, uRetro;
+    uniform vec3 uFlashColor; uniform vec2 uSpotC;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
@@ -47,8 +49,21 @@ const DreamShader = {
         b += texture2D(tDiffuse, uv + vec2(k, k) * 0.7).rgb; b += texture2D(tDiffuse, uv - vec2(k, k) * 0.7).rgb;
         col = mix(col, b / 6.0, edge * 0.85);
       }
+      // doubles: the dream sees double, a drifting ghost of everything
+      if (uDouble > 0.001) {
+        vec2 g = vec2(0.014 * sin(uTime * 0.23), 0.007 * cos(uTime * 0.17));
+        col = mix(col, max(col, texture2D(tDiffuse, uv + g).rgb), 0.45 * uDouble);
+      }
       float l = dot(col, vec3(0.299, 0.587, 0.114));
       col = mix(col, vec3(l), 0.15 * uHaze + 0.55 * uDarken);
+      // retrospect: looking back, the colours fade like an old photograph
+      col = mix(col, vec3(l) * vec3(1.08, 0.97, 0.8), 0.4 * uRetro);
+      // blackout: only what the dream looks at is lit, by a soft pool of light
+      if (uSpot > 0.001) {
+        vec2 sc = (uv - uSpotC) * vec2(uAspect, 1.0);
+        float pool = smoothstep(0.72, 0.08, length(sc)) * (0.85 + 0.15 * sin(uTime * 1.7));
+        col *= mix(1.0, 0.06 + 1.15 * pool, uSpot);
+      }
       col *= 1.0 - 0.45 * uDarken;
       col *= mix(1.0, smoothstep(1.08, 0.22, r), 0.78);
       col += vec3(0.012, 0.014, 0.022) * uHaze;
@@ -78,6 +93,8 @@ export class DreamRenderer {
     this.lookNow = this.home.clone(); this.shot = null; this.shotFrom = null;
     this.storytellerBusy = false;   // the storyteller is writing an answer for any page
     this.attendUntil = 0;
+    this.focusPoint = this.home; this.moment = null; this.nextMoment = 40;
+    this.layer = { kind: '', k: 0 };   // the story's dream layer and how far its look has come in
     this.fx = { pulse: 0, flash: 0, ripple: 0, warp: 0, darken: 0, bloom: 0 };
     this.flashColor = new THREE.Color('#ffffff');
     this.fogBoost = 1; this.haze = 0.85; this.world = null;
@@ -140,6 +157,12 @@ export class DreamRenderer {
     this.shot = { pos, look: c, t0: this.elapsed, dur: 7 + Math.random() * 3, drift: (Math.random() - 0.5) * 1.2 };
   }
 
+  // Go to exactly this viewpoint and look at that point (the trompe-l'oeil reveal).
+  frameFrom(pos, look, dur = 7) {
+    this.shotFrom = { pos: this.camera.position.clone(), look: this.lookNow.clone() };
+    this.shot = { pos: pos.clone(), look: look.clone(), t0: this.elapsed, dur, drift: 0 };
+  }
+
   comeBack() {
     if (!this.shot || this.shot.home) return;
     this.shotFrom = { pos: this.camera.position.clone(), look: this.lookNow.clone() };
@@ -184,18 +207,33 @@ export class DreamRenderer {
     fx.darken = Math.max(0, fx.darken - dt / 9);
     fx.bloom = Math.max(0, fx.bloom - dt * 0.6);
 
-    // How dreamy the image is: the story's clarity, a slow breath, and a sharpening after news.
+    // How dreamy the image is: the story's clarity, a slow breath, a sharpening after news,
+    // and now and then a moment that comes by itself: a lucid one, when everything is
+    // suddenly clear, or a fog that rolls over the mind for a while.
     const clarity = this.world ? this.world.clarityNow : 0.2;
     const breath = 0.5 + 0.5 * Math.sin(t * 0.19) * 0.7 + 0.15 * snoise(t * 0.11, 4);
     const pulse = Math.sin(Math.min(1, (1 - fx.pulse) * 1.3) * Math.PI * 0.5) ;
     const sharpen = fx.pulse > 0 ? (1 - pulse) * 0.6 : 0;
-    this.haze = THREE.MathUtils.clamp((1 - clarity) * (0.7 + 0.45 * breath) - sharpen, 0.06, 1);
+    if (t > this.nextMoment) {
+      const lucid = Math.random() < 0.6;
+      this.moment = { t0: t, dur: lucid ? 6 + Math.random() * 4 : 8 + Math.random() * 5, k: lucid ? -0.32 : 0.24 };
+      this.nextMoment = t + 35 + Math.random() * 50;
+    }
+    let mood = 0;
+    if (this.moment) {
+      const m = this.moment, p = (t - m.t0) / m.dur;
+      if (p >= 1) this.moment = null; else mood = m.k * Math.sin(p * Math.PI);
+    }
+    this.haze = THREE.MathUtils.clamp((1 - clarity) * (0.7 + 0.45 * breath) - sharpen + mood, 0.06, 1);
     this.fogBoost = 1 + fx.warp * 1.6 + fx.darken * 0.8;
 
     // Camera: slow, breathing orbit with a little hand-held sway.
     const sway = Math.sin(t * 0.07) * 0.42 + snoise(t * 0.05, 9) * 0.12;
-    const dist = 7.2 + Math.sin(t * 0.11) * 0.5 - fx.warp * 2.2;
-    this.camera.position.set(Math.sin(sway) * dist, 1.65 + Math.sin(t * 0.13) * 0.28 + snoise(t * 0.2, 2) * 0.05, Math.cos(sway) * dist);
+    const L = this.layer || { kind: '', k: 0 };
+    const small = L.kind === 'dollhouse' ? L.k : 0;              // the dreamer shrinks: all looms
+    const dist = (7.2 + Math.sin(t * 0.11) * 0.5 - fx.warp * 2.2) * (1 - 0.42 * small);
+    this.camera.position.set(Math.sin(sway) * dist, (1.65 + Math.sin(t * 0.13) * 0.28 + snoise(t * 0.2, 2) * 0.05) * (1 - 0.6 * small),
+      Math.cos(sway) * dist);
     const goal = t < this.attendUntil ? this.home.clone().lerp(this.attention, 0.55) : this.home;
     this.look.lerp(goal, Math.min(1, dt * 0.8));
     this.lookNow.copy(this.look);
@@ -215,12 +253,21 @@ export class DreamRenderer {
       }
     }
     this.camera.lookAt(this.lookNow);
-    this.camera.fov = 55 + fx.warp * 14 * Math.sin(fx.warp * Math.PI);
+    this.camera.fov = 55 + fx.warp * 14 * Math.sin(fx.warp * Math.PI) + 12 * small;
     this.camera.updateProjectionMatrix();
 
     // Lens.
+    const focused = (this.shot && !this.shot.home) || t < this.attendUntil;
     const focusPoint = this.shot && !this.shot.home ? this.shot.look : t < this.attendUntil ? this.attention : this.home;
+    this.focusPoint = focusPoint;
     const focus = this.camera.position.distanceTo(focusPoint);
+    // Attention: what the dream looks at stays itself; outside it things melt away, more in a
+    // deep dream and while something holds the eye.
+    this.camera.updateMatrixWorld();
+    _shot.copy(focusPoint).project(this.camera);
+    dreamU.uAttend.value.set(THREE.MathUtils.clamp(_shot.x, -1, 1), THREE.MathUtils.clamp(_shot.y, -1, 1));
+    const scope = (focused ? 0.7 : 0.35) * (0.35 + 0.85 * this.haze);
+    dreamU.uScope.value += (scope - dreamU.uScope.value) * Math.min(1, dt * 0.8);
     dreamU.uFocus.value += (focus - dreamU.uFocus.value) * Math.min(1, dt * 2);
     dreamU.uAperture.value = 0.35 + 1.5 * this.haze;
     dreamU.uHaze.value = this.haze;
@@ -234,6 +281,11 @@ export class DreamRenderer {
     d.uTime.value = t; d.uHaze.value = this.haze; d.uFlash.value = fx.flash * fx.flash;
     d.uFlashColor.value.copy(this.flashColor); d.uRipple.value = fx.ripple; d.uWarp.value = Math.sin(fx.warp * Math.PI);
     d.uDarken.value = Math.sin(fx.darken * Math.PI * 0.5);
+    d.uSpot.value = L.kind === 'blackout' ? L.k : 0;
+    d.uSpotC.value.set(dreamU.uAttend.value.x * 0.5 + 0.5, dreamU.uAttend.value.y * 0.5 + 0.5);
+    d.uDouble.value = L.kind === 'doubles' ? L.k : 0;
+    d.uRetro.value = L.kind === 'retrospect' ? L.k : 0;
+    if (L.kind === 'awakening') this.bloom.strength += 0.35 * L.k;
   }
 
   // Keep it smooth on weaker GPUs: lower resolution, then drop depth-of-field.

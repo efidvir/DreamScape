@@ -82,7 +82,7 @@ How you shape the dream that appears on screen:
 - add: up to 4 new things that appear, each with a short unique id, a kind, an English label, a color, size, count, where and motion.
 - change: things already in the dream (by id) that change color, size, place or motion. remove: ids of things that vanish.
 - effect: a flourish for big moments: sparkle (magic), warp (travelling somewhere), ascend (becoming powerful or divine), flash, ripple, darken, bloom, or "none".
-- clarity: 0.0 to 1.0, how vivid the dream feels now. It grows as the story takes shape.
+- clarity: 0.0 to 1.0, how clear the dream is now: low while the dreamer understands little, rising as it understands, highest at the epiphany and the homecoming.
 {BACKDROP_LINE if pictures else ""}- ending: true only when the story reaches its grand finale.
 
 Setting kinds: {_list(vocab.SETTINGS)}.
@@ -91,7 +91,9 @@ Thing kinds: {things}.
 Sizes: {_list(vocab.SIZES)}. Where: {_list(vocab.WHERE)}. Motions: {_list(vocab.MOTIONS)}.
 
 Add only things the player mentions or that naturally fill the place: a forest needs trees, the sea needs water.
-When the dream state names your quest, steer gently toward it: notice signs of it, let the beings help or hinder, and greet every step the player makes toward it with delight. Beings act on what they want. For anything missing from the list use kind "other" with a clear English label. You yourself are shown through "self"; never add yourself as a thing."""
+When the dream state names your quest, steer gently toward it: notice signs of it, let the beings help or hinder, and greet every step the player makes toward it with delight. Beings act on what they want.
+Side characters have their own will: now and then one leads the way, goes off on an errand of its own, stays behind, comes back, or does something unasked, as long as it suits who it is and serves the story. The player shapes the dream with you, and you guide it too.
+The whole dream is one slow adventure through layers of a dream, each a state of mind with its own trick of perception, from not knowing where you are, down through trials, to a white void where you understand, and back up to a happy waking. The player's voice comes from outside the dream and guides you; you trust it. Whatever place the player makes takes on the layer the dream state gives: play its trick with the things in it (sizes and distances that deceive, doubles, a change of scale, a darkness whose fears melt in the light, a way that loops). For anything missing from the list use kind "other" with a clear English label. You yourself are shown through "self"; never add yourself as a thing."""
 
 
 # The player's words in one turn, at most (a monologue keeps its beginning).
@@ -128,9 +130,9 @@ def _clip(text: str, limit: int) -> str:
 
 def _recent(history: list[dict], max_items: int, limit: int = 240) -> str:
     """The last lines of the conversation, each clipped so a long story never pushes the
-    instructions out of the model's 4k context."""
+    instructions out of the model's context."""
     lines = []
-    for h in history[-max_items:]:
+    for h in (history[-max_items:] if max_items > 0 else []):
         who = "Player" if h["role"] == "user" else "You"
         lines.append(f"{who}: {_clip(h['text'], limit)}")
     return "\n".join(lines)
@@ -260,15 +262,16 @@ STRICT_LANG = {
 def build_messages(summary: str, history: list[dict], text: str, lang: str,
                    max_history: int = 8, now: str = "", pictures: bool = True,
                    strict_lang: bool = False, gender: str = "", note: str = "",
-                   player: str = "") -> list[dict]:
+                   player: str = "", lean: bool = False) -> list[dict]:
     """System prompt and examples stay the same from turn to turn while the language does
     (Ollama reuses their cached tokens); the conversation so far travels inside the last
     message as plain lines, so every answer the model sees from itself is a complete scene
     update. Without pictures the model skips the backdrop description, which saves a few
     dozen tokens a turn. strict_lang is for a second try after an answer in the wrong
-    language: only examples in the right one, and a plain reminder at the very end."""
+    language: only examples in the right one, and a plain reminder at the very end. lean
+    keeps only the examples in the right language too, for a context that is nearly full."""
     msgs = [{"role": "system", "content": system_prompt(pictures)}]
-    for user, assistant in examples(pictures, lang, only_lang=strict_lang):
+    for user, assistant in examples(pictures, lang, only_lang=strict_lang or lean):
         msgs.append({"role": "user", "content": user})
         msgs.append({"role": "assistant", "content": assistant})
     last = _state_block(summary, _clip(text, MAX_SAID), lang, _recent(history, max_history), now,
@@ -288,27 +291,43 @@ def build_messages(summary: str, history: list[dict], text: str, lang: str,
 # and Generative Agents let characters act on conditions and plans of their own.
 DIRECT = """[DIRECTOR]
 Now be the dream's quiet director. While the player is silent the dream goes on by itself: decide what happens next, slowly, over the coming minute. Your craft:
-- Arc: a dream grows from wonder, to a wish or a quest, a journey, a gentle trial, a gift, and a calm ending.
+- Layers: the whole dream is one slow adventure through layers of a dream: {arc}. First induction, then optical. Then two or three trials of doubles, dollhouse, blackout and labyrinth, in the order that fits the story and the places. Then whitespace, where the dreamer understands; then retrospect, looking back; then awakening, the happy ending. stage: the layer now. Move on when the story has got there (the dream state says when: the dreamer has found its feet, the layer's trick has been met and seen through, a quest is done); otherwise keep the one you were given. A layer usually lasts some four to ten answers, longer when the story needs it.
+- Destination: what the dream is quietly about and where it ends, say a lost song the dreamer must sing again, or the lighthouse of its childhood. Choose it once, from what the story has so far, and repeat it after that; the dreamer learns it only in the white void.
 - Quest: as soon as the story suggests something to find, reach, learn, make or help, name it as a short quest, and keep it until it is fulfilled. Progress runs from 0 to {steps}: raise it by 1 when the player's last words moved toward it, by 2 for a big step; never lower it.
 - Characters: each being wants something small that fits the story (to show a hidden path, to guard a secret, to play), and acts on it.
-- The world moves on its own: beings meet, follow, circle, play and rest; objects glow, grow, shrink, stretch, melt or spin. Nothing new appears and nothing leaves: only the player's words do that.
+- The world moves on its own: beings meet, follow, circle, play and rest; objects glow, grow, shrink, stretch, melt or spin. Nothing new appears.
+- Side characters have their own will: now and then one leads the way ahead ("lead"), or goes off on an errand of its own and leaves the dream for a while ("leave"), when that suits who it is and moves the story; at most one leaves at a time, and never the dreamer.
+- Perspective: in the optical layer above all, a thing may fall apart into a jumble that makes sense only from one place ("reveal"); the dream goes there and sees it whole.
 - Yes, but: let small surprises open new questions, and never undo what the player established.
 - Keep it gentle, right for any age.
 Write:
+- stage: {stages}
+- destination: in short English.
 - quest: the quest in short English, "same" to keep it, "" while there is none yet.
 - shown: the quest in a few words of {language}, for the screen ("" while there is none).
 - progress: 0 to {steps}.
 - wants: up to 3 beings (by id) and what each wants, in short English.
-- next: 2 to 4 things that happen next, in order. who: an id from the dream state or "self"; does: one of {actions}; to: an id, "self", or "".
+- next: 2 to 4 things that happen next, in order. who: {who}; does: one of {actions}; to: one of those, or "".
 - hint: one short English sentence of what is quietly happening now."""
 
 
+def _stages(stages: list[str]) -> str:
+    if len(stages) < 2:
+        return f'"{stages[0]}", the layer the dream is in.' if stages else "the dream's layer now."
+    onward = " or ".join(f'"{v}"' for v in stages[1:])
+    ready = vocab.ARC_READY.get(stages[0], "the story has got there")
+    return f'{onward} once {ready}; until then "{stages[0]}".'
+
+
 def direction_messages(summary: str, history: list[dict], lang: str, now: str = "",
-                       pictures: bool = True, max_history: int = 4) -> list[dict]:
+                       pictures: bool = True, max_history: int = 4, lean: bool = False,
+                       ids: list[str] | None = None, stages: list[str] | None = None) -> list[dict]:
     """The director's call opens like a turn's (same system prompt and examples, so the
-    model's cached tokens are reused) and asks for the next quiet minute at the end."""
+    model's cached tokens are reused) and asks for the next quiet minute at the end. lean
+    leaves the examples out, for a context that is nearly full. ids: the beings and things in
+    the dream; stages: the dream's layer, then the layers it may go on to."""
     msgs = [{"role": "system", "content": system_prompt(pictures)}]
-    for user, assistant in examples(pictures, lang):
+    for user, assistant in ([] if lean else examples(pictures, lang)):
         msgs.append({"role": "user", "content": user})
         msgs.append({"role": "assistant", "content": assistant})
     talk = _recent(history, max_history)
@@ -316,5 +335,8 @@ def direction_messages(summary: str, history: list[dict], lang: str, now: str = 
     msgs.append({"role": "user", "content": (
         f"[DREAM STATE]\n{summary}\n\n" + (f"[RECENT CONVERSATION]\n{talk}\n\n" if talk else "") + here
         + DIRECT.format(steps=vocab.QUEST_STEPS, language=LANG_NAMES.get(lang, "English"),
-                        actions=", ".join(vocab.ACTIONS)))})
+                        actions=", ".join(vocab.ACTIONS), arc=", ".join(vocab.ARC),
+                        stages=_stages(stages or []),
+                        who=("one of " + ", ".join(["self", *ids])) if ids is not None
+                        else 'an id from the dream state or "self"'))})
     return msgs
