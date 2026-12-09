@@ -15,11 +15,11 @@ so every effect has to be cheap.
 
 | File | What it owns |
 |---|---|
-| `renderer.js` | camera (orbit, shots, dollhouse scale), lens (focus, haze, lucid moments, attention scope), bloom and the dream pass (ripple, warp, blackout light pool, doubles ghost, retrospect fade), frame caps |
-| `world.js` | the scene: settings (places), entities, paintings, palettes, the sun, familiarity, dream-layer looks (`_layerLook`, `setArc`) |
+| `renderer.js` | camera (orbit, shots, dollhouse scale, inversion roll, the door of light), lens (focus, haze, lucid moments, attention scope, tension), bloom and the dream pass (ripple, warp, blackout light pool, doubles ghost, retrospect fade, mirror, deep water, storm and rain, cubist planes, festive light), frame caps |
+| `world.js` | the scene: settings (places), entities, paintings and the album of painted places, palettes, the sun, familiarity, stage looks (`_layerLook`, `setArc`), tension (`setTension`), the door of light (`passage`), the beacon's halo, fireworks and the memory paintings of the walk back |
 | `points.js` | the one stroke shader (`VS`/`FS`) and its shared uniforms `dreamU`; `pointify` (meshes to strokes), `reliefCloud` (painted things), `paintedSurround` (painted places) and `strokeMotion` (what each painted stroke does) |
 | `waves.js`, `sea.js` | the living sea: Gerstner waves shared by the surface shader, the strokes riding it and the spray |
-| `settings.js`, `things.js`, `flora.js` | the shapes of places and things, built from a seeded `rng` |
+| `settings.js`, `things.js`, `flora.js` | the shapes of places and things, built from a seeded `rng` (the `bedroom` at dawn is where the dreamer wakes) |
 | `life.js` | what happens between turns: beats from the director or invented, acted out by `Entity.act` / `_goal` / `reveal` |
 
 ## Rules
@@ -37,7 +37,8 @@ so every effect has to be cheap.
    - clarity (`haze`): from the story's clarity, the layer's floor (`ARC_CLARITY`), a slow breath and lucid or foggy moments;
    - attention (`uScope`, `uAttend`): outside the focus, strokes go out of focus, thin and fade;
    - understanding (`uKnown` per material): a thing not yet understood stays loose, blurred and half-gathered, and comes clear as it is named (`change.named`), watched or acted on;
-   - layers (`look.kind`): blackout, whitespace, doubles, dollhouse, retrospect and awakening each change the palette, the camera or the dream pass.
+   - stages (`look.kind`): cubism (blocks that hang apart, `uCube`), doubles, dollhouse, blackout, tempest, depths, inversion, mirror, whitespace, retrospect, gathering and awakening each change the palette, the camera or the dream pass;
+   - tension (`DreamRenderer.tense`, from the beats): the lens tightens as a stage's story rises and lets go with a warm bloom when it is released.
 5. **Budget.** Pixel ratio stays at 1 or below; frames are capped at 60, and at 30 while any answer is written or the page is in the background. Keep about 90k strokes or fewer on screen and one full-screen pass. The near sea is 7k strokes, 700 spray strokes and one 220x220 grid.
 
 ## Recipes
@@ -48,6 +49,8 @@ so every effect has to be cheap.
 - **A layer look**: palette changes in `World._layerLook`, screen effects as a uniform of `DreamShader` set in `DreamRenderer.step`, camera changes in `step` from `this.layer`.
 - **A new action** (something a being or thing does between turns): add it to the director's `vocab.ACTIONS` and prompt, to `MOVING` in `life.js` if it moves, and to `Entity._goal` (where it goes) or `Entity.act` (how it changes).
 - **Trompe-l'oeil**: `Entity.reveal` scatters strokes along their sight lines from a viewpoint (`uAnaV`, `uAnaK`); the camera goes there with `frameFrom` and the thing snaps together.
+- **Between stages**: `World.passage` (on `passage` in the beats) turns toward the beacon, and `DreamRenderer.passage` rushes the camera in, widens the lens and floods the screen white-gold for a few seconds while the new stage's look comes in.
+- **The ending**: retrospect floats the album's paintings in an arc beside the dreamer (`_memories`); the gathering bursts festive lights in the sky; at the end `UI.postcard` draws the album and the last words on a canvas the player can keep.
 
 ## Checking
 

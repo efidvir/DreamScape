@@ -694,81 +694,139 @@ def test_scenery_stays_in_its_place_unless_kept():
 
 # --------------------------------------------------------------------------- the director
 
-def test_a_quest_grows_step_by_step_and_is_celebrated():
-    from app.schema import Direction
+def test_a_layers_mystery_grows_step_by_step_and_opens_the_door():
+    from app.schema import Direction, TurnOutput
     from app.story import Session
-    s = Session(id="quest-1")
+    s = Session(id="mystery-1")
+    s.turn = 1
     s.things = {"red-fox": {"id": "red-fox", "kind": "wolf", "label": "red fox", "color": "", "size": "small",
                             "count": 1, "where": "near", "motion": "walk", "born": 1}}
     r = s.apply_direction(Direction(quest="find the moon's lost song", shown="find the lost song", progress=5,
                                     wants={"red-fox": "to show the way", "ghost": "x"}))
-    assert r["quest"] == "find the moon's lost song" and r["progress"] == 2     # two steps at most per minute
-    assert s.wants == {"red-fox": "to show the way"}
-    s.apply_direction(Direction(quest="", progress=0))                       # never dropped half-way
-    assert s.quest and s.progress == 2
-    s.apply_direction(Direction(quest="find the lost song of the moon", progress=3))     # said anew
-    assert s.quest == "find the lost song of the moon" and s.progress == 3
-    s.apply_direction(Direction(quest="same", progress=4))
-    r = s.apply_direction(Direction(quest="same", progress=6))
-    assert r["fulfilled"] and s.fulfilled == "find the lost song of the moon" and not s.quest
-    assert "fulfilled" in s.summary()
-    s.apply(__import__("app.schema", fromlist=["TurnOutput"]).TurnOutput(reply="hooray"))
+    assert r["quest"] == "find the moon's lost song" and r["progress"] == 2 and r["steps"] == 3
+    assert s.wants == {"red-fox": "to show the way"} and r["tension"] == "peak"
+    s.apply_direction(Direction(quest="a different riddle", progress=0))      # one mystery a layer
+    assert s.quest == "find the moon's lost song" and s.progress == 2
+    s.apply_direction(Direction(quest="find the lost song of the moon", progress=2))     # said anew
+    assert s.quest == "find the lost song of the moon"
+    r = s.apply_direction(Direction(quest="same", progress=3))
+    assert r["fulfilled"] and s.fulfilled == "find the lost song of the moon" and not s.quest and s.ready
+    assert "mystery is resolved" in s.summary() and r["tension"] == "release"
+    assert r["stage"] == "induction" and not r["passage"]                    # a layer lasts three answers
+    s.apply(TurnOutput(reply="hooray"))
     assert not s.fulfilled                                                   # celebrated once
+    s.turn = 3
+    r = s.apply_direction(Direction())
+    assert r["passage"] and r["stage"] == "optical" and r["act"] == 0 and s.arrived and not s.ready
+    assert "door of light" in s.summary()
+    s.apply(TurnOutput(reply="So strange here."))
+    assert not s.arrived
 
 
-def test_the_dream_goes_down_through_its_layers_and_wakes_happily():
+def test_the_journey_goes_through_five_acts_to_a_happy_waking():
     from app.schema import Direction, parse_direction
     from app.story import Session
     s = Session(id="arc-1")
-    s.turn = 3
+    s.met = {"red-fox": {"label": "red fox", "kind": "wolf", "color": "orange"},
+             "spiral-shell": {"label": "spiral shell", "kind": "other", "color": "white"},
+             "white-owl": {"label": "white owl", "kind": "bird", "color": "white"}}
+    s.mentions = {"spiral-shell": 3, "red-fox": 5}
 
-    def go(layer, **kw):
-        s.turn += 2
-        return s.apply_direction(Direction(stage=layer, **kw))["stage"]
+    def go(stage, **kw):
+        s.turn += 4
+        return s.apply_direction(Direction(stage=stage, **kw))["stage"]
 
-    s.turn -= 2
-    assert go("whitespace", destination="the lighthouse of your childhood") == "induction"   # no leaps
-    assert s.destination == "the lighthouse of your childhood"
-    assert "know nothing" in s.summary() and "lighthouse" in s.summary()
-    assert go("optical", destination="another idea") == "optical"
-    assert s.destination == "the lighthouse of your childhood"                 # chosen once
-    s.turn -= 1
-    assert go("blackout") == "optical"                                       # not twice in a row
-    assert go("blackout") == "blackout"
-    assert go("whitespace") == "blackout"                                    # one trial is not enough
-    assert go("dollhouse") == "dollhouse"
-    assert go("blackout") == "dollhouse"                                     # a trial once
-    assert go("whitespace") == "dollhouse"                                   # waits for a finished quest
-    s.quests_done = 1
+    assert go("cubism", destination="the lighthouse of your childhood", beacon="a far golden light") == "induction"
+    assert s.destination == "the lighthouse of your childhood" and s.beacon == "a far golden light"
+    assert s.things["beacon"]["kind"] == "orb" and s.things["beacon"]["where"] == "far"
+    assert "know nothing" in s.summary() and "The beacon, a far golden light" in s.summary()
+    assert go("optical", destination="another idea", beacon="a bird") == "optical"
+    assert s.destination == "the lighthouse of your childhood" and s.beacon == "a far golden light"  # once
+    assert go("doubles") == "optical"                                        # act one goes in order
+    assert go("cubism") == "cubism"
+    assert go("tempest") == "cubism"                                         # act two first
+    for stage in ("blackout", "labyrinth", "dollhouse"):
+        assert go(stage) == stage
+    assert go("doubles") == "dollhouse"                                      # three trials make the act
+    for stage in ("mirror", "depths"):
+        assert go(stage) == stage
+    assert go("retrospect") == "depths"
+    assert go("inversion") == "inversion"
+    assert go("retrospect") == "inversion"                                   # the void comes first
     assert go("whitespace") == "whitespace"
     assert "What it was about all along: the lighthouse" in s.summary()
-    assert go("optical") == "whitespace"                                     # no going back down
+    assert "was the player's voice guiding you all along" in s.summary()
+    assert go("optical") == "whitespace"                                     # no going back
     assert go("retrospect") == "retrospect"
-    assert go("awakening") == "retrospect"                                   # the second quest first
-    s.quests_done = 2
-    assert go("awakening") == "awakening"
-    assert "happy ending" in s.summary() and "set ending to true" in s.summary()
-    assert s.visited == ["induction", "optical", "blackout", "dollhouse", "whitespace", "retrospect", "awakening"]
-    d = parse_direction({"stage": "somewhere", "destination": "same", "next": []}, set())
-    assert d.stage == "" and d.destination == ""
+    assert s.keepsake == {"kind": "other", "label": "the spiral shell from the dream", "color": "white"}
+    s.turn += 4
+    r = s.apply_direction(Direction(stage="gathering"))
+    assert r["stage"] == "gathering" and r["passage"] and r["act"] == 4
+    assert set(r["added"]) == {"red-fox", "spiral-shell", "white-owl"} and r["scene"]["things"]
+    assert "Everyone you met comes back to celebrate: red fox, spiral shell, white owl." in s.summary()
+    s.turn += 4
+    r = s.apply_direction(Direction(stage="awakening"))
+    assert r["stage"] == "awakening" and s.setting == {"kind": "bedroom", "time": "dawn", "weather": "clear"}
+    assert list(s.things) == ["keepsake"] and "beacon" in r["removed"]
+    assert "set ending to true" in s.summary() and "the spiral shell from the dream" in s.summary()
+    assert s.onward() == []
+    assert s.visited == ["induction", "optical", "cubism", "blackout", "labyrinth", "dollhouse", "mirror",
+                         "depths", "inversion", "whitespace", "retrospect", "gathering", "awakening"]
+    d = parse_direction({"stage": "somewhere", "destination": "same", "beacon": "none", "next": []}, set())
+    assert d.stage == "" and d.destination == "" and d.beacon == ""
 
 
 def test_the_dream_state_says_where_the_dream_can_go_on_to():
     from app.story import Session
     s = Session(id="pace-1")
     s.turn = 1
-    assert "layer: induction, for 1 answer now" in s.summary() and "can go on to" not in s.summary()
-    s.turn = 3
+    assert "layer: induction (act 1 of 5, who am I?), for 1 answer now" in s.summary()
+    assert "can go on to" not in s.summary()
+    s.turn = 4
     assert "The dream can go on to optical once the dreamer knows what it is and where it is." in s.summary()
-    s.layer, s.arc_turn, s.visited = "optical", 3, ["induction", "optical"]
-    s.turn = 6
-    assert "can go on to doubles or dollhouse or blackout or labyrinth once a trick of size" in s.summary()
-    s.layer, s.visited = "labyrinth", ["induction", "optical", "doubles", "labyrinth"]
-    assert "can go on to dollhouse or blackout once the dreamer has chosen" in s.summary()   # the void needs a quest
-    s.quests_done = 1
-    assert "can go on to dollhouse or blackout or whitespace once" in s.summary()
-    s.layer, s.quests_done = "retrospect", 1
-    assert "can go on to" not in s.summary()                               # waking needs a second quest
+    s.layer, s.arc_turn, s.visited = "cubism", 4, ["induction", "optical", "cubism"]
+    s.turn = 8
+    assert ("can go on to doubles or dollhouse or blackout or labyrinth once the way on has been built"
+            in s.summary())
+    s.turn = 13
+    assert "stayed in this layer a long while" in s.summary()
+    s.layer, s.visited = "labyrinth", ["induction", "optical", "cubism", "doubles", "labyrinth"]
+    s.turn = 8
+    assert "can go on to dollhouse or blackout once the dreamer has chosen" in s.summary()
+    s.layer, s.visited = "awakening", vocab.ARC[:3] + ["doubles", "dollhouse", "blackout", "tempest", "depths",
+                                                       "mirror", "whitespace", "retrospect", "gathering", "awakening"]
+    assert "can go on to" not in s.summary()
+
+
+def test_the_player_leads_and_is_not_asked_again_and_again():
+    from app.schema import TurnOutput
+    from app.story import Session
+    s = Session(id="lead-1")
+    s.apply(TurnOutput(reply="Where am I? Will you tell me?"))
+    assert s.asked and "end this one on an image, a sound or a feeling" in s.summary()
+    assert "end this one" not in s.summary(director=True)
+    s.apply(TurnOutput(reply="The sea hums under me."))
+    assert not s.asked and "end this one" not in s.summary()
+    s.said_at -= vocab.QUIET_AFTER_S + 1                                  # the player has gone quiet
+    assert s.tension() == "calm" and "quiet for a while" in s.summary(director=True)
+    assert "quiet for a while" not in s.summary()
+    system = prompt.system_prompt()
+    assert "The player leads" in system and "never in two answers in a row" in system
+    assert all(not json.loads(a)["reply"].rstrip().endswith("?") for _, a in prompt.EXAMPLES)
+
+
+def test_the_world_offers_a_clue_when_the_mystery_stands_still():
+    from app.schema import Direction
+    from app.story import Session
+    s = Session(id="clue-1")
+    s.turn = 1
+    s.apply_direction(Direction(quest="find where the tower looks whole", progress=0))
+    s.turn = 3
+    assert "offer a clue" not in s.summary(director=True)
+    s.turn = 4
+    assert "let the world offer a clue" in s.summary(director=True)
+    s.apply_direction(Direction(quest="same", progress=1))
+    assert "offer a clue" not in s.summary(director=True)
 
 
 def test_a_side_character_goes_its_own_way_and_may_come_back():
@@ -803,7 +861,7 @@ def test_the_director_writes_the_next_quiet_minute(client, monkeypatch):
     client.post("/turn", json={"session_id": sid, "text": "we are at sea with dolphins, a whale, a fox and an owl"})
     client.post("/turn", json={"session_id": sid, "text": "we fly to a snowy forest"})
     r = client.post("/direct", json={"session_id": sid}).json()
-    assert r["quest"] == "help the fox find its den" and r["progress"] == 1 and r["steps"] == 6
+    assert r["quest"] == "help the fox find its den" and r["progress"] == 1 and r["steps"] == 3
     assert r["next"] == [{"who": "red-fox", "does": "approach", "to": "white-owl"},
                          {"who": "white-owl", "does": "circle", "to": "self"}]
     # the next turn's prompt knows the quest, the wants and what is quietly happening
@@ -813,7 +871,7 @@ def test_the_director_writes_the_next_quiet_minute(client, monkeypatch):
     client.post("/turn", json={"session_id": sid, "text": "what is the fox doing?"})
     sess = main.store.get(sid)
     summary = sess.summary()
-    assert "help the fox find its den (1 of 6" in summary and "wants to find its den" in summary
+    assert "help the fox find its den (1 of 3)" in summary and "wants to find its den" in summary
     # the director opens like a turn, so the model's cached prompt is reused
     n = 1 + 2 * len(prompt.EXAMPLES)
     assert prompt.direction_messages("a", [], "en")[:n] == prompt.build_messages("b", [], "y", "en")[:n]
@@ -912,7 +970,8 @@ def test_ollama_saying_the_prompt_is_too_long_makes_the_estimate_careful():
 def test_the_director_can_only_name_what_is_there_and_go_where_the_dream_may_go():
     from app.schema import direction_schema
     schema = direction_schema(["red-fox", "white-owl"], ["optical", "doubles", "blackout"])
-    plan = {"stage": "doubles", "destination": "home", "quest": "same", "shown": "", "progress": 1,
+    plan = {"stage": "doubles", "destination": "home", "beacon": "a far light", "quest": "same", "shown": "",
+            "progress": 1,
             "wants": [{"id": "red-fox", "want": "to play"}],
             "next": [{"who": "red-fox", "does": "lead", "to": ""}, {"who": "self", "does": "follow", "to": "red-fox"}],
             "hint": "The fox runs ahead."}
@@ -933,16 +992,15 @@ def test_a_dream_reaches_its_happy_ending_even_with_a_storyteller_that_never_mov
     from app.story import Session
     s = Session(id="stuck-1")
     answers = 0
-    while s.layer != "awakening" and answers < 200:
+    while s.layer != "awakening" and answers < 400:
         s.turn += 1
         answers += 1
-        if s.turn - s.arc_turn == vocab.LAYER_LONG and s.onward():
-            assert "let the story carry it on to" in s.summary()
-        s.apply_direction(Direction(stage=s.layer))          # the storyteller keeps the layer
+        s.apply_direction(Direction(stage=s.layer))          # keeps the layer, solves nothing
     assert s.layer == "awakening" and s.quests_done == 0
-    assert s.visited == ["induction", "optical", "doubles", "dollhouse", "blackout", "whitespace",
-                         "retrospect", "awakening"]
-    assert answers <= 7 * vocab.LAYER_MAX
+    acts = [[v for v in s.visited if vocab.ACT_OF[v] == i] for i in range(len(vocab.ACTS))]
+    assert acts[0] == ["induction", "optical", "cubism"] and len(acts[1]) == 3 and len(acts[2]) == 3
+    assert acts[3] == ["whitespace", "retrospect"] and acts[4] == ["gathering", "awakening"]
+    assert answers == 12 * vocab.LAYER_MAX                  # thirteen layers, the last just begun
 
 
 def test_the_quest_on_screen_carries_no_count():
@@ -950,3 +1008,24 @@ def test_the_quest_on_screen_carries_no_count():
     for shown in ("Find the lost song (0/6)", "Find the lost song (1 of 6 done)", "Find the lost song"):
         assert parse_direction({"shown": shown}, set()).shown == "Find the lost song"
     assert parse_direction({"shown": "למצוא את השיר (2 מתוך 6)"}, set()).shown == "למצוא את השיר"
+
+
+def test_induction_ends_once_the_dreamer_knows_what_and_where_it_is():
+    from app.schema import Direction
+    from app.story import Session
+    s = Session(id="ind-1", lang="en")
+    s.turn = 1
+    s.apply_direction(Direction(quest="becoming someone, somewhere", shown="the snow", progress=0))
+    assert s.quest_shown == "becoming someone, somewhere" and not s.ready    # in English, the mystery itself
+    s.self_form, s.setting = "wolf", {"kind": "snow", "time": "night", "weather": "snow"}
+    s.turn = 2
+    r = s.apply_direction(Direction(quest="same", progress=0))
+    assert r["fulfilled"] and s.ready and r["stage"] == "induction"
+    s.turn = 3
+    assert s.apply_direction(Direction())["stage"] == "optical"
+    h = Session(id="ind-2", lang="he")
+    h.turn = 1
+    h.apply_direction(Direction(quest="find the hidden light", shown="the light", progress=0))
+    assert h.quest_shown == "find the hidden light"                         # no Hebrew words yet
+    h.apply_direction(Direction(quest="same", shown="למצוא את האור הנסתר", progress=1))
+    assert h.quest_shown == "למצוא את האור הנסתר"

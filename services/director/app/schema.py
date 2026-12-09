@@ -97,12 +97,14 @@ def direction_schema(ids: list[str] | None = None, stages: list[str] | None = No
             "required": ["id", "want"]}
     return {"type": "object",
             "properties": {"stage": _enum(stages or vocab.ARC), "destination": {"type": "string"},
+                           "beacon": {"type": "string"},
                            "quest": {"type": "string"}, "shown": {"type": "string"},
                            "progress": {"type": "integer", "minimum": 0, "maximum": vocab.QUEST_STEPS},
                            "wants": {"type": "array", "items": want, "maxItems": 3},
                            "next": {"type": "array", "items": beat, "minItems": 1, "maxItems": 4},
                            "hint": {"type": "string"}},
-            "required": ["stage", "destination", "quest", "shown", "progress", "wants", "next", "hint"]}
+            "required": ["stage", "destination", "beacon", "quest", "shown", "progress", "wants", "next",
+                         "hint"]}
 
 
 # --------------------------------------------------------------------------- parsing
@@ -237,6 +239,7 @@ def parse_turn(raw: dict) -> TurnOutput:
 class Direction:
     stage: str = ""
     destination: str = ""
+    beacon: str = ""
     quest: str = "same"
     shown: str = ""
     progress: int | None = None
@@ -257,6 +260,8 @@ def parse_direction(raw: dict, ids: set[str]) -> Direction:
     d.stage = _pick(raw.get("stage"), vocab.ARC, "")
     dest = _str(raw.get("destination"), 140)
     d.destination = "" if dest.lower() in ("same", "none", "unknown") else dest
+    sign = _str(raw.get("beacon"), 80)
+    d.beacon = "" if sign.lower() in ("same", "none", "unknown") else sign
     q = _str(raw.get("quest"), 120)
     d.quest = "same" if q.lower() in ("same", "") and raw.get("quest") != "" else q
     d.shown = _COUNT.sub("", _str(raw.get("shown"), 80)).strip()

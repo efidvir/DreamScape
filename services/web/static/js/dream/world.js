@@ -60,11 +60,34 @@ const SUN = { night: [0.18, 0.3, -0.94], dawn: [-0.26, 0.13, -0.96], day: [0.15,
 const _sun = new THREE.Vector3();
 // How clear the dream may get in each of its layers (see the director's vocab.ARC): hazy
 // while nothing is known, clear in the white void and at the waking.
-const ARC_CLARITY = { induction: 0.08, optical: 0.2, doubles: 0.3, dollhouse: 0.3, blackout: 0.18, labyrinth: 0.26,
-  whitespace: 0.72, retrospect: 0.6, awakening: 0.86 };
+const ARC_CLARITY = { induction: 0.08, optical: 0.2, cubism: 0.24, doubles: 0.3, dollhouse: 0.3, blackout: 0.18,
+  labyrinth: 0.26, tempest: 0.3, depths: 0.32, inversion: 0.36, mirror: 0.4, whitespace: 0.72, retrospect: 0.6,
+  gathering: 0.82, awakening: 0.86 };
 // The layers that change how the whole dream looks.
-const LOOKS = new Set(['doubles', 'dollhouse', 'blackout', 'whitespace', 'retrospect', 'awakening']);
+const LOOKS = new Set(['cubism', 'doubles', 'dollhouse', 'blackout', 'tempest', 'depths', 'inversion', 'mirror',
+  'whitespace', 'retrospect', 'gathering', 'awakening']);
 const WHITE = new THREE.Color('#f4f6fb'), GOLD = new THREE.Color('#ffd9a8'), GOLD2 = new THREE.Color('#fff0d6');
+const STORM = new THREE.Color('#2a3140'), DEEP = new THREE.Color('#0b4250'), DEEP2 = new THREE.Color('#5fc8d8');
+const SILVER = new THREE.Color('#c9d4ea'), ROSE = new THREE.Color('#ffb59a'), ROSE2 = new THREE.Color('#ffd7b5');
+const FESTIVE = ['#ffd27a', '#ff9ec7', '#9fe8ff', '#c9a8ff', '#a8ffcf', '#ffffff'];
+const TENSION = { calm: 0, rising: 0.45, peak: 0.9, release: 0 };
+
+// A painting of an earlier place, for the walk back (the colours are the top half of the
+// imagery service's packed picture), with soft edges.
+function memoryTexture(img) {
+  const W = img.naturalWidth || img.width, H = (img.naturalHeight || img.height) >> 1;
+  if (!W || H < 8) return null;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0, W, H, 0, 0, 512, 256);
+  g.globalCompositeOperation = 'destination-in';
+  g.save(); g.scale(2, 1);
+  const rg = g.createRadialGradient(128, 128, 64, 128, 128, 132);
+  rg.addColorStop(0, '#000'); rg.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, 256, 256); g.restore();
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 const MIN_DIST = { castle: 16, house: 8, portal: 6, dragon: 6, horse: 3.5, boat: 3.5, spaceship: 3.2, water: 5, volcano: 15 };
 
 // The dreamer is drawn densest of all: a white or pale one is drawn a shade greyer, or the
@@ -131,6 +154,12 @@ class Entity {
       this.auraLight = new THREE.PointLight(c0, 1.0, 6, 1.5);
       const m0 = this.b.members[0] || this.root;
       m0.add(this.aura, this.auraLight);
+    }
+    if (spec.id === 'beacon') {
+      // the beacon shows the way: a warm halo that breathes slowly
+      this.beacon = true; this.auraDim = 1;
+      this.aura = glowSprite(spec.color || '#ffd98a', 2.6, 0.3);
+      (this.b.members[0] || this.root).add(this.aura);
     }
     this.fades = [collectFade(this.root), ...this.b.world.map(collectFade)];
     this.fade = 0; this.target = 1; this.dying = false;
@@ -326,7 +355,11 @@ class Entity {
     this.env.voice = this.isSelf ? this.world.voice : 0;
     this.env.thinking = this.world.thinking;
     if (this.b.update) this.b.update(t, dt, this.env);
-    if (this.aura) {
+    if (this.aura && this.beacon) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 0.9 + this.flickerSeed);
+      this.aura.scale.setScalar(2.4 + 0.9 * pulse);
+      this.aura.material.opacity = (0.2 + 0.22 * pulse) * e;
+    } else if (this.aura) {
       const v = this.world.voice;
       this.aura.scale.setScalar(2.0 + 0.4 * Math.sin(t * 1.4) + 2.2 * v);
       this.aura.material.opacity = (0.28 + 0.3 * v) * e * this.auraDim;
@@ -422,6 +455,8 @@ export class World {
     this.setting = null; this.oldSettings = [];
     this.surrounds = []; this.painted = null; this.paintK = 0;   // painted places around the dreamer
     this.look = { kind: '', k: 0 }; this.lookTo = ''; this.layer = 'induction';   // the dream's layer
+    this.album = [];            // the paintings of the places the dream has been, for the walk back
+    this.memories = null; this.nextFirework = 0;
     this.life = new Life(this);
     this.heightAt = () => 0;
     this.effects = [];
@@ -561,6 +596,18 @@ export class World {
     } else if (L.kind === 'awakening') {
       top.lerp(GOLD2, 0.45 * k); hor.lerp(GOLD, 0.6 * k); fog.lerp(GOLD, 0.45 * k);
       this.key.color.lerp(GOLD, 0.6 * k); this.key.intensity *= 1 + 0.4 * k; stars.value *= 1 - 0.8 * k;
+    } else if (L.kind === 'tempest') {
+      top.lerp(STORM, 0.8 * k); hor.lerp(STORM, 0.6 * k); fog.lerp(STORM, 0.55 * k);
+      this.key.intensity *= 1 - 0.45 * k; stars.value *= 1 - k; this.baseDensity *= 1 + 0.5 * k;
+    } else if (L.kind === 'depths') {
+      top.lerp(DEEP, 0.85 * k); hor.lerp(DEEP2, 0.6 * k); fog.lerp(DEEP, 0.75 * k);
+      this.hemi.color.lerp(DEEP2, 0.6 * k); stars.value *= 1 - k; this.baseDensity *= 1 + 0.9 * k;
+    } else if (L.kind === 'mirror') {
+      top.lerp(SILVER, 0.25 * k); hor.lerp(SILVER, 0.4 * k); fog.lerp(SILVER, 0.3 * k);
+      this.hemi.color.lerp(SILVER, 0.4 * k);
+    } else if (L.kind === 'gathering') {
+      top.lerp(ROSE, 0.35 * k); hor.lerp(ROSE2, 0.55 * k); fog.lerp(ROSE, 0.4 * k);
+      this.key.color.lerp(GOLD, 0.5 * k); this.key.intensity *= 1 + 0.35 * k; this.hemi.intensity *= 1 + 0.25 * k;
     }
   }
 
@@ -572,6 +619,52 @@ export class World {
     this.clarityTarget = Math.max(this.clarityLLM ?? 0.2, floor);
     this.lookTo = LOOKS.has(stage) ? stage : '';
     this.layer = stage;
+  }
+
+  // How the layer's story stands (see the director's Session.tension): the lens tightens as
+  // it rises and lets go with a warm glow when it is released.
+  setTension(level) {
+    const to = TENSION[level];
+    if (to === undefined) return;
+    if (level === 'release' && this.dream.tenseTo > 0.3) this.dream.bloomBurst(0.9);
+    this.dream.tenseTo = to;
+  }
+
+  // Through a door of light into the next layer: the dream rushes toward the beacon.
+  passage() {
+    this.dream.passage();
+    const b = this.entities.get('beacon');
+    const at = b ? b.position.clone() : new THREE.Vector3(0, 2.5, -8);
+    this.dream.attend(at);
+    this.burst(at, '#fff0c8', 260);
+  }
+
+  // Looking back: the paintings of earlier places float in an arc behind the dreamer.
+  _memories(t, k) {
+    if (k > 0.01 && !this.memories && this.album.length) {
+      const group = new THREE.Group(), imgs = this.album.slice(-6);
+      imgs.forEach((img, i) => {
+        const tex = memoryTexture(img); if (!tex) return;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 1.4), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+        m.userData.a = [-0.55, 0.55, -0.95, 0.95, -0.2, 0.2][i];       // beside the dreamer, never behind it
+        m.userData.h = 2.1 + (i % 2) * 1.1;
+        group.add(m);
+      });
+      this.scene.add(group); this.memories = group;
+    }
+    if (!this.memories) return;
+    const g = this.memories;
+    g.children.forEach((m, i) => {
+      const a = m.userData.a + Math.sin(t * 0.05 + i) * 0.06;
+      m.position.set(Math.sin(a) * 8, m.userData.h + Math.sin(t * 0.3 + i) * 0.18, 1 - Math.cos(a) * 8);
+      m.lookAt(this.dream.camera.position);
+      m.material.opacity = 0.9 * k;
+    });
+    if (k <= 0.01) {
+      this.scene.remove(g);
+      g.traverse((o) => { if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } if (o.geometry) o.geometry.dispose(); });
+      this.memories = null;
+    }
   }
 
   // ---------------------------------------------------------------- reconcile
@@ -724,6 +817,7 @@ export class World {
         if (place && place !== this.settingKind) return;
         const made = paintedSurround(img, { place: place || this.settingKind, seed: 1 + Math.floor(Math.random() * 2e9) });
         if (!made) return;
+        this.album.push(img); if (this.album.length > 12) this.album.shift();
         this.scene.add(made.pts);
         for (const p of this.surrounds) p.target = 0;
         this.surrounds.push({ pts: made.pts, u: made.pts.material.userData.dreamPoints, fade: 0, target: 1, colors: made });
@@ -788,6 +882,14 @@ export class World {
     if (look.kind !== this.lookTo) { look.k = Math.max(0, look.k - dt / 3); if (look.k === 0) look.kind = this.lookTo; }
     else if (look.kind) look.k = Math.min(1, look.k + dt / 5);
     this.dream.layer = look;
+    // the celebration: lights burst in the sky now and then
+    if (look.kind === 'gathering' && look.k > 0.5 && t > this.nextFirework) {
+      const c = FESTIVE[Math.floor(Math.random() * FESTIVE.length)];
+      this.burst(new THREE.Vector3((Math.random() - 0.5) * 22, 7 + Math.random() * 6, -10 - Math.random() * 12), c,
+        140 + Math.floor(Math.random() * 120));
+      this.nextFirework = t + 1.2 + Math.random() * 2.8;
+    }
+    this._memories(t, look.kind === 'retrospect' ? look.k : 0);
     this._blendPalette(dt);
     this.skyMat.uniforms.uTime.value = t;
     this.clarityNow += ((this.clarityTarget ?? 0.2) - this.clarityNow) * Math.min(1, dt * 0.3);

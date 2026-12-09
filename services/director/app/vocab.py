@@ -7,6 +7,7 @@ Anything outside the list becomes kind "other" with a free-text label.
 
 SETTINGS = [
     "void",        # black mist: the start of every dream
+    "bedroom",     # a room at dawn: where the dreamer wakes
     "forest",
     "meadow",
     "desert",
@@ -84,40 +85,84 @@ EFFECTS = ["none", "sparkle", "flash", "ripple", "warp", "ascend", "darken", "bl
 ACTIONS = ["approach", "circle", "follow", "flee", "wander", "rest", "play", "look", "rise", "sink",
            "return", "lead", "leave", "reveal", "grow", "shrink", "stretch", "melt", "spin", "glow", "dim"]
 
-# The whole adventure: layers of a dream, after Superliminal's chapters, each a state of mind
-# with its own trick of perception. They are not maps: whatever place the player makes takes
-# on the layer's look and tricks. Descent (induction, optical), two or three trials chosen
-# to fit the story, the void, and the return to waking. No turn or time limit: the director
-# moves on one layer at a time, only when the story has truly got there.
-ARC = ["induction", "optical", "doubles", "dollhouse", "blackout", "labyrinth", "whitespace", "retrospect", "awakening"]
-TRIALS = ("doubles", "dollhouse", "blackout", "labyrinth")
+# The whole adventure, in five acts that each ask one question. A stage is a state of mind
+# with its own trick of perception, after Superliminal's chapters: whatever place the player
+# makes takes on the stage's look (page) and trick (prompt). An act plays `play` of its
+# stages, in their order when `ordered`, otherwise in the order that fits the story. About
+# thirteen stages of five to eight minutes make a journey of 45 minutes to two hours.
+ACTS = [
+    {"name": "who am I", "stages": ["induction", "optical", "cubism"], "play": 3, "ordered": True},
+    {"name": "what is real", "stages": ["doubles", "dollhouse", "blackout", "labyrinth"], "play": 3,
+     "ordered": False},
+    {"name": "what is in the heart", "stages": ["tempest", "depths", "inversion", "mirror"], "play": 3,
+     "ordered": False},
+    {"name": "who guided me", "stages": ["whitespace", "retrospect"], "play": 2, "ordered": True},
+    {"name": "coming home", "stages": ["gathering", "awakening"], "play": 2, "ordered": True},
+]
+ARC = [s for act in ACTS for s in act["stages"]]
+ACT_OF = {s: i for i, act in enumerate(ACTS) for s in act["stages"]}
+TRIALS = tuple(ACTS[1]["stages"])
+# Each stage's trick, as the storyteller and the director read it.
 ARC_WORDS = {
     "induction": "You have just woken inside the dream and know nothing: not where you are, nor why. The player's voice, from outside the dream, is your guide.",
-    "optical": "Things are not what they seem: size and distance trick the eye, a far mountain may be a pebble up close, scattered shapes form a picture only from the right angle. Seeing differently is how to go on.",
+    "optical": "Things are not what they seem: size and distance trick the eye, a far tower may be a pebble up close, scattered shapes form a picture only from the right place. Seeing differently is how to go on.",
+    "cubism": "The world comes apart into blocks and simple shapes: floating cubes, stairs that lead nowhere, pieces of the place hanging in the air. The way on is built from the pieces.",
     "doubles": "Things multiply: doubles and copies appear, and you must find which one is true, or learn that more than one can be.",
     "dollhouse": "Scale shifts: you grow or shrink, houses become rooms and rooms become worlds.",
     "blackout": "Darkness falls: the mind fills the unknown with fears, and each one, seen in the light, turns out gentle or harmless.",
     "labyrinth": "The way loops: the same place keeps coming back until you choose to go on, through it and not around.",
-    "whitespace": "An endless white void, fragments of earlier places drifting in it. Here you understand what the dream has been about.",
-    "retrospect": "Earlier places come back, changed and smaller; seen again, they mean something new. You look back on the journey.",
-    "awakening": "Dawn and catharsis: warmth, reunion and peace. You are waking, happily.",
+    "tempest": "A storm of feeling: wind, rain and thunder that answer how the dreamer feels. At its centre lies a calm, and the way through is to find it.",
+    "depths": "Sinking into deep, dim water where everything slows and glows faintly. The dreamer learns that it can breathe here, and the deep turns friendly.",
+    "inversion": "The world turns upside down: the sky lies below, things fall upward, rivers run into the clouds. Letting go and falling up is the way on.",
+    "mirror": "A mirror world: everything has its reflection, and the dreamer meets its own mirror self, a little different from itself. Befriending it makes the dreamer whole.",
+    "whitespace": "An endless white void, fragments of earlier places drifting in it. Here you understand what the dream has been about, and that the beacon you followed was the voice that guided you all along.",
+    "retrospect": "Earlier places come back as paintings, changed and smaller; seen again, they mean something new. You look back on the journey and keep one thing from it.",
+    "gathering": "A celebration: everyone met on the journey comes back, the world glows gold and rose, and lights burst in the sky. Joy, thanks and play.",
+    "awakening": "Dawn and catharsis: you wake in a real room, warm and safe, with a keepsake from the dream beside you, and thank the voice that brought you home.",
 }
-# When the story has got through a layer and the dream may go on.
+# When a stage's story is done and the dream may go on.
 ARC_READY = {
     "induction": "the dreamer knows what it is and where it is",
     "optical": "a trick of size, distance or angle has been seen through",
+    "cubism": "the way on has been built from the pieces",
     "doubles": "the true one among the doubles has been found, or all of them welcomed",
     "dollhouse": "the dreamer has been both small and big and is at home in either",
     "blackout": "a fear in the dark has turned gentle in the light",
     "labyrinth": "the dreamer has chosen to go on, through the loop",
-    "whitespace": "the dreamer has understood what the dream is about",
-    "retrospect": "the earlier places have been seen again with new eyes",
+    "tempest": "the calm at the storm's centre has been found",
+    "depths": "the dreamer breathes in the deep and is at ease there",
+    "inversion": "the dreamer has let go and fallen upward",
+    "mirror": "the dreamer and its mirror self have become friends",
+    "whitespace": "the dreamer has understood what the dream is about and who guided it",
+    "retrospect": "the earlier places have been seen again and a keepsake chosen",
+    "gathering": "everyone has been greeted and thanked",
     "awakening": "the dream has closed warmly",
 }
-QUEST_STEPS = 6          # a quest's progress runs from 0 to this
-# The dream's pace through its layers, in answers: after LAYER_PACE the dream state names where
-# it can go on, after LAYER_LONG it asks for the move, after LAYER_MAX the dream moves by itself.
-LAYER_PACE, LAYER_LONG, LAYER_MAX = 3, 8, 12
+# One small mystery per stage, made of its trick and what is there; these are examples for the
+# director, which makes its own from the story.
+ARC_MYSTERY = {
+    "induction": "a voice in the dark and a faint far light: becoming someone, somewhere",
+    "optical": "a far tower that is a pebble up close: finding the place it looks whole from",
+    "cubism": "a bridge in floating pieces: building the way across",
+    "doubles": "three lanterns alike and only one of them warm: finding the true one",
+    "dollhouse": "a door far too small: shrinking to pass through, or growing to lift the roof",
+    "blackout": "a growl in the dark: bringing light, and finding a small friendly creature",
+    "labyrinth": "the same tree again and again: choosing to walk through it",
+    "tempest": "thunder that answers fear: finding the calm at the storm's centre",
+    "depths": "sinking slowly: learning to breathe the water",
+    "inversion": "the sky beneath your feet: letting go and falling up",
+    "mirror": "a reflection that moves on its own: making friends with it",
+    "whitespace": "fragments drifting in white: understanding what they were all about",
+    "retrospect": "the earlier places, small as paintings: choosing one keepsake",
+    "gathering": "everyone you met, coming back: greeting and thanking each",
+    "awakening": "a room at dawn: waking, and saying goodbye to the dream",
+}
+QUEST_STEPS = 3          # a stage's mystery: engaged, tried, resolved
+# The pace through the stages, in answers: at least LAYER_MIN in each; after LAYER_PACE the
+# dream state names where it can go on, after LAYER_LONG it asks for the move, and after
+# LAYER_MAX the dream moves on by itself.
+LAYER_MIN, LAYER_PACE, LAYER_LONG, LAYER_MAX = 3, 4, 9, 14
+QUIET_AFTER_S = 120      # the player has been quiet this long: the dream drifts calmly and waits
 VOICES = ["neutral", "female", "male"]
 
 # Sensible defaults when the model leaves something vague.

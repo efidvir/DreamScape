@@ -97,6 +97,18 @@ body.finished #subtitles, body.finished #stage { opacity: 0; transition: opacity
 .card button { margin-top: 18px; background: rgba(190, 227, 255, 0.08); border: 1px solid rgba(190, 227, 255, 0.4); color: var(--ink); padding: 12px 30px; border-radius: 26px; font: inherit; font-size: 16px; letter-spacing: 0.06em; cursor: pointer; box-shadow: 0 0 24px rgba(170, 210, 255, 0.25); }
 .card button:hover { background: rgba(190, 227, 255, 0.16); }
 .card .hint { font-family: var(--sans); font-size: 13px; margin-top: 22px; }
+#fin .card { max-width: min(92vw, 760px); }
+#fin-card { display: block; width: min(86vw, 720px); margin: 0 auto 6px; border-radius: 10px; box-shadow: 0 10px 60px rgba(255, 210, 170, 0.25); }
+#fin-card:not([src]), #fin-card[src=""] { display: none; }
+#fin-keep { display: inline-block; margin: 18px 10px 0; color: var(--ink); font-family: var(--sans); font-size: 15px; letter-spacing: 0.04em; text-decoration: none; padding: 12px 26px; border-radius: 26px; border: 1px solid rgba(255, 217, 168, 0.55); background: rgba(255, 217, 168, 0.1); }
+#fin-keep:hover { background: rgba(255, 217, 168, 0.2); }
+#fin-keep[href="#"] { display: none; }
+
+/* ---------------------------------------------------------------- a new act */
+#act { position: fixed; top: 17%; inset-inline: 0; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; opacity: 0; transition: opacity 2.6s ease; text-shadow: 0 0 28px rgba(190, 220, 255, 0.55); }
+#act.show { opacity: 0.88; }
+#act-num { font-family: var(--serif); font-size: 17px; letter-spacing: 0.42em; color: var(--dim); }
+#act-name { font-family: var(--serif); font-size: clamp(28px, 4.6vw, 46px); letter-spacing: 0.05em; color: var(--ink); }
 
 @media (max-width: 760px) {
   #controls { grid-template-columns: 1fr; justify-items: center; }

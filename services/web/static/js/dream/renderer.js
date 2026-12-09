@@ -17,10 +17,13 @@ const DreamShader = {
     uFlashColor: { value: new THREE.Color('#ffffff') }, uRipple: { value: 0 }, uWarp: { value: 0 },
     uDarken: { value: 0 }, uAspect: { value: 1.6 },
     uSpot: { value: 0 }, uSpotC: { value: new THREE.Vector2(0.5, 0.5) }, uDouble: { value: 0 }, uRetro: { value: 0 },
+    uMirror: { value: 0 }, uDeep: { value: 0 }, uStorm: { value: 0 }, uFest: { value: 0 }, uPoster: { value: 0 },
+    uTense: { value: 0 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uTime, uHaze, uFlash, uRipple, uWarp, uDarken, uAspect, uSpot, uDouble, uRetro;
+    uniform float uMirror, uDeep, uStorm, uFest, uPoster, uTense;
     uniform vec3 uFlashColor; uniform vec2 uSpotC;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
@@ -29,6 +32,10 @@ const DreamShader = {
       vec2 c = uv - 0.5; c.x *= uAspect; float r = length(c);
       vec2 dir = normalize(c + 1e-5) * vec2(1.0 / uAspect, 1.0);
       uv += vec2(sin(uv.y * 7.0 + uTime * 0.6), cos(uv.x * 6.0 - uTime * 0.5)) * 0.0022 * uHaze;
+      // the deep: everything sways as if seen through water
+      uv += vec2(sin(uv.y * 18.0 + uTime * 0.9), sin(uv.x * 14.0 - uTime * 0.7)) * 0.003 * uDeep;
+      // the mirror world: the right side is the left one's reflection
+      if (uMirror > 0.001 && uv.x > 0.5) uv.x = mix(uv.x, 1.0 - uv.x, step(0.5, uMirror));
       if (uRipple > 0.001) {
         float front = (1.0 - uRipple) * 1.1;
         float w = sin((r - front) * 45.0) * exp(-abs(r - front) * 9.0) * uRipple;
@@ -55,7 +62,28 @@ const DreamShader = {
         col = mix(col, max(col, texture2D(tDiffuse, uv + g).rgb), 0.45 * uDouble);
       }
       float l = dot(col, vec3(0.299, 0.587, 0.114));
-      col = mix(col, vec3(l), 0.15 * uHaze + 0.55 * uDarken);
+      col = mix(col, vec3(l), 0.15 * uHaze + 0.55 * uDarken + 0.12 * uTense);
+      // the cubist layer: flat planes of colour
+      if (uPoster > 0.001) col = mix(col, floor(col * 6.0 + 0.5) / 6.0, 0.3 * uPoster);
+      // the mirror's seam shimmers where the two worlds meet
+      if (uMirror > 0.001) col += vec3(0.55, 0.65, 0.9) * (1.0 - smoothstep(0.0, 0.004, abs(vUv.x - 0.5))) * 0.2 * uMirror
+        * (0.6 + 0.4 * sin(vUv.y * 40.0 + uTime * 2.0));
+      // the deep: blue-green water, light dancing from above
+      if (uDeep > 0.001) {
+        float caust = pow(abs(sin(uv.x * 23.0 + uTime * 0.7 + sin(uv.y * 17.0 - uTime * 0.5))
+                            * sin(uv.y * 19.0 - uTime * 0.6 + sin(uv.x * 13.0 + uTime * 0.4))), 3.0);
+        col = mix(col, col * vec3(0.42, 0.82, 1.0) + vec3(0.0, 0.04, 0.07), 0.75 * uDeep);
+        col += vec3(0.3, 0.7, 0.75) * caust * 0.045 * uDeep * smoothstep(0.2, 1.0, uv.y);
+      }
+      // the storm: grey light and rain slanting across
+      if (uStorm > 0.001) {
+        col = mix(col, vec3(l) * vec3(0.82, 0.88, 1.0), 0.35 * uStorm);
+        float lane = floor((vUv.x + vUv.y * 0.22) * 260.0), h = hash(vec2(lane, 3.0));
+        float y = fract(vUv.y * 2.4 + uTime * (1.8 + h) + h * 7.0);
+        col += vec3(0.62, 0.68, 0.8) * smoothstep(0.0, 0.05, y) * smoothstep(0.16, 0.05, y) * step(0.62, h) * 0.13 * uStorm;
+      }
+      // the celebration: warm rose-gold light
+      col = mix(col, col * vec3(1.2, 1.03, 0.86) + vec3(0.06, 0.03, 0.012), uFest);
       // retrospect: looking back, the colours fade like an old photograph
       col = mix(col, vec3(l) * vec3(1.08, 0.97, 0.8), 0.4 * uRetro);
       // blackout: only what the dream looks at is lit, by a soft pool of light
@@ -65,7 +93,7 @@ const DreamShader = {
         col *= mix(1.0, 0.06 + 1.15 * pool, uSpot);
       }
       col *= 1.0 - 0.45 * uDarken;
-      col *= mix(1.0, smoothstep(1.08, 0.22, r), 0.78);
+      col *= mix(1.0, smoothstep(1.08, 0.22, r), 0.78 + 0.16 * uTense);
       col += vec3(0.012, 0.014, 0.022) * uHaze;
       col += (hash(uv * vec2(1931.0, 1087.0) + fract(uTime)) - 0.5) * (0.012 + 0.014 * uHaze);
       col = mix(col, uFlashColor, clamp(uFlash, 0.0, 1.0));
@@ -95,7 +123,9 @@ export class DreamRenderer {
     this.attendUntil = 0;
     this.focusPoint = this.home; this.moment = null; this.nextMoment = 40;
     this.layer = { kind: '', k: 0 };   // the story's dream layer and how far its look has come in
-    this.fx = { pulse: 0, flash: 0, ripple: 0, warp: 0, darken: 0, bloom: 0 };
+    this.fx = { pulse: 0, flash: 0, ripple: 0, warp: 0, darken: 0, bloom: 0, passage: 0 };
+    this.tense = 0; this.tenseTo = 0;   // the story's tension: calm 0, rising, peak 1
+    this.nextBolt = 0;
     this.flashColor = new THREE.Color('#ffffff');
     this.fogBoost = 1; this.haze = 0.85; this.world = null;
 
@@ -174,6 +204,9 @@ export class DreamRenderer {
   warp() { this.fx.warp = 1; }
   darken() { this.fx.darken = 1; }
   bloomBurst(k = 2.5) { this.fx.bloom = Math.max(this.fx.bloom, k); }
+  // Through a door of light into the next layer: the dream rushes toward the light, all goes
+  // white-gold, and the new layer opens.
+  passage() { this.fx.passage = 1; this.flashColor.set('#fff3d8'); }
 
   // ------------------------------------------------------------------ loop
   start(onFrame) {
@@ -206,6 +239,9 @@ export class DreamRenderer {
     fx.warp = Math.max(0, fx.warp - dt / 2.6);
     fx.darken = Math.max(0, fx.darken - dt / 9);
     fx.bloom = Math.max(0, fx.bloom - dt * 0.6);
+    fx.passage = Math.max(0, fx.passage - dt / 4.5);
+    const door = fx.passage > 0 ? Math.sin((1 - fx.passage) * Math.PI) : 0;
+    this.tense += (this.tenseTo - this.tense) * Math.min(1, dt * 0.25);
 
     // How dreamy the image is: the story's clarity, a slow breath, a sharpening after news,
     // and now and then a moment that comes by itself: a lucid one, when everything is
@@ -231,7 +267,7 @@ export class DreamRenderer {
     const sway = Math.sin(t * 0.07) * 0.42 + snoise(t * 0.05, 9) * 0.12;
     const L = this.layer || { kind: '', k: 0 };
     const small = L.kind === 'dollhouse' ? L.k : 0;              // the dreamer shrinks: all looms
-    const dist = (7.2 + Math.sin(t * 0.11) * 0.5 - fx.warp * 2.2) * (1 - 0.42 * small);
+    const dist = (7.2 + Math.sin(t * 0.11) * 0.5 - fx.warp * 2.2) * (1 - 0.42 * small) * (1 - 0.12 * this.tense) * (1 - 0.55 * door);
     this.camera.position.set(Math.sin(sway) * dist, (1.65 + Math.sin(t * 0.13) * 0.28 + snoise(t * 0.2, 2) * 0.05) * (1 - 0.6 * small),
       Math.cos(sway) * dist);
     const goal = t < this.attendUntil ? this.home.clone().lerp(this.attention, 0.55) : this.home;
@@ -252,8 +288,11 @@ export class DreamRenderer {
         this.lookNow.lerpVectors(this.shotFrom.look, s.look, w);
       }
     }
+    // the world turned upside down: the camera rolls over
+    const roll = L.kind === 'inversion' ? Math.PI * L.k * L.k * (3 - 2 * L.k) : 0;
+    this.camera.up.set(Math.sin(roll), Math.cos(roll), 0);
     this.camera.lookAt(this.lookNow);
-    this.camera.fov = 55 + fx.warp * 14 * Math.sin(fx.warp * Math.PI) + 12 * small;
+    this.camera.fov = 55 + fx.warp * 14 * Math.sin(fx.warp * Math.PI) + 12 * small + 22 * door;
     this.camera.updateProjectionMatrix();
 
     // Lens.
@@ -286,6 +325,24 @@ export class DreamRenderer {
     d.uDouble.value = L.kind === 'doubles' ? L.k : 0;
     d.uRetro.value = L.kind === 'retrospect' ? L.k : 0;
     if (L.kind === 'awakening') this.bloom.strength += 0.35 * L.k;
+    d.uMirror.value = L.kind === 'mirror' ? L.k : 0;
+    d.uDeep.value = L.kind === 'depths' ? L.k : 0;
+    d.uStorm.value = L.kind === 'tempest' ? L.k : 0;
+    d.uFest.value = L.kind === 'gathering' ? L.k : 0;
+    d.uPoster.value = L.kind === 'cubism' ? L.k : 0;
+    dreamU.uCube.value = L.kind === 'cubism' ? L.k : 0;
+    d.uTense.value = this.tense;
+    if (L.kind === 'gathering') this.bloom.strength += 0.45 * L.k;
+    // the storm's lightning, now and then
+    if (L.kind === 'tempest' && L.k > 0.5 && t > this.nextBolt) {
+      if (this.nextBolt) this.flash(new THREE.Color('#e4ecff'), 0.45 + Math.random() * 0.25);
+      this.nextBolt = t + 6 + Math.random() * 14;
+    }
+    if (door > 0) {                    // the door of light
+      d.uFlash.value = Math.max(d.uFlash.value, door * door * door * 0.9);
+      d.uFlashColor.value.set('#fff3d8');
+      this.bloom.strength += 1.4 * door;
+    }
   }
 
   // Keep it smooth on weaker GPUs: lower resolution, then drop depth-of-field.

@@ -64,8 +64,8 @@ def system_prompt(pictures: bool = True) -> str:
 
 How you talk:
 - Speak as yourself, in first person, 1 to 3 short sentences. Dreamy, curious and sensory: what you see, feel and hear.
-- Accept everything the player establishes and build on it with one small vivid detail of your own. Keep every fact already established.
-- Often end with a short question that invites the player to shape you or the world further.
+- The player leads. Accept everything they establish, answer what they say and do with what you see, feel and hear, and add one small vivid detail of your own that leans gently toward the dream's story. Keep every fact already established.
+- End on an image, a sound or a feeling. Ask the player something only now and then, when it truly opens a door, and never in two answers in a row.
 - Once the player has said what you are, you know it. Stop wondering who you are; wonder about the world, the beings in it, and what you want.
 - Stay inside the dream: speak only as the dreamer.
 - Keep the dream gentle, right for any age: no sexual content, no gore or cruelty, no hatred, insults or swearing, nothing that would hurt real people.
@@ -91,9 +91,10 @@ Thing kinds: {things}.
 Sizes: {_list(vocab.SIZES)}. Where: {_list(vocab.WHERE)}. Motions: {_list(vocab.MOTIONS)}.
 
 Add only things the player mentions or that naturally fill the place: a forest needs trees, the sea needs water.
-When the dream state names your quest, steer gently toward it: notice signs of it, let the beings help or hinder, and greet every step the player makes toward it with delight. Beings act on what they want.
+When the dream state names this layer's mystery, let it show in what happens around you: signs, sounds, beings that help or hinder. Never explain it and never press the player; greet every step they take toward it with delight. Beings act on what they want.
+The dream state gives the tension. Calm: wonder and rest. Rising: something stirs, a sound comes closer, a shape is half seen, a door stands ajar. Peak: the layer's big moment. Release: relief, warmth and joy.
 Side characters have their own will: now and then one leads the way, goes off on an errand of its own, stays behind, comes back, or does something unasked, as long as it suits who it is and serves the story. The player shapes the dream with you, and you guide it too.
-The whole dream is one slow adventure through layers of a dream, each a state of mind with its own trick of perception, from not knowing where you are, down through trials, to a white void where you understand, and back up to a happy waking. The player's voice comes from outside the dream and guides you; you trust it. Whatever place the player makes takes on the layer the dream state gives: play its trick with the things in it (sizes and distances that deceive, doubles, a change of scale, a darkness whose fears melt in the light, a way that loops). For anything missing from the list use kind "other" with a clear English label. You yourself are shown through "self"; never add yourself as a thing."""
+The whole dream is one journey in five acts through layers of a dream, each a state of mind with its own trick of perception: who am I, what is real, what is in the heart, who guided me, and coming home, to a joyful waking. The player's voice comes from outside the dream and guides you; you trust it. A beacon shows the way through every layer. Whatever place the player makes takes on the layer the dream state gives: play its trick with the things in it (sizes and distances that deceive, a world in pieces, doubles, a change of scale, a darkness whose fears melt in the light, a way that loops, a storm, the deep, a world upside down, a mirror). For anything missing from the list use kind "other" with a clear English label. You yourself are shown through "self"; never add yourself as a thing."""
 
 
 # The player's words in one turn, at most (a monologue keeps its beginning).
@@ -164,8 +165,8 @@ EXAMPLES = [
             "Setting: void, night, mist.\nThings in the dream now: none.",
             "Hello? Can you hear me?", "en",
             now="You are a nameless spark of light in a dark mist, at night."),
-        _ex(reply="I hear you... your voice is the first thing in all this darkness. "
-                  "Who am I? Can you tell me?",
+        _ex(reply="I hear you... your voice is the first warm thing in all this darkness. "
+                  "I hold on to it, and far away something answers with a faint glow.",
             effect="ripple", clarity=0.15),
     ),
     (
@@ -176,8 +177,8 @@ EXAMPLES = [
             "את פיה, ואת נמצאת ביער חשוך", "he",
             now="You are a nameless spark of light in a dark mist, at night."),
         _ex(facts=["I am a fairy", "I am in a dark forest"],
-            reply="פיה... כן. אני מרגישה את הכנפיים שלי רועדות. העצים כאן כל כך גבוהים וחשוכים. "
-                  "מה אני מחפשת ביער הזה?",
+            reply="פיה... כן. אני מרגישה את הכנפיים שלי רועדות. העצים כאן כל כך גבוהים וחשוכים, "
+                  "ובין הענפים מהבהבים אורות קטנים.",
             voice="female",
             self={"form": "fairy", "label": "small fairy with silver wings", "color": "silver"},
             setting={"kind": "forest", "time": "night", "weather": "mist"},
@@ -196,12 +197,12 @@ EXAMPLES = [
             "- tall-trees: tree, tall dark trees, x24\n- fireflies: fireflies, fireflies between the trees, x30",
             "You build a spaceship out of leaves and fly to the moon.", "en",
             "Player: את פיה, ואת נמצאת ביער חשוך\n"
-            "You: פיה... כן. אני מרגישה את הכנפיים שלי רועדות. העצים כאן כל כך גבוהים וחשוכים. "
-            "מה אני מחפשת ביער הזה?",
+            "You: פיה... כן. אני מרגישה את הכנפיים שלי רועדות. העצים כאן כל כך גבוהים וחשוכים, "
+            "ובין הענפים מהבהבים אורות קטנים.",
             now="You are a small fairy with silver wings in a forest, at night."),
         _ex(facts=["I built a spaceship out of leaves", "I flew to the moon"],
             reply="I wove it from leaves and moonlight... and now the forest falls away beneath me. "
-                  "The moon is silent and silver. Is someone waiting for me here?",
+                  "The moon is silent and silver, and the Earth hangs above me like a blue lantern.",
             setting={"kind": "moon", "time": "night", "weather": "clear"},
             add=[{"id": "leaf-ship", "kind": "spaceship", "label": "small spaceship made of leaves",
                   "color": "green", "size": "medium", "count": 1, "where": "near", "motion": "float"},
@@ -218,12 +219,12 @@ EXAMPLES = [
             "- tall-trees: tree, tall dark trees, x24\n- fireflies: fireflies, fireflies between the trees, x30",
             "פתאום יוצא מבין העצים חתול כתום ענק ומדבר איתך", "he",
             "Player: את פיה, ואת נמצאת ביער חשוך\n"
-            "You: פיה... כן. אני מרגישה את הכנפיים שלי רועדות. העצים כאן כל כך גבוהים וחשוכים. "
-            "מה אני מחפשת ביער הזה?",
+            "You: פיה... כן. אני מרגישה את הכנפיים שלי רועדות. העצים כאן כל כך גבוהים וחשוכים, "
+            "ובין הענפים מהבהבים אורות קטנים.",
             now="You are a small fairy with silver wings in a forest, at night."),
         _ex(facts=["A giant orange cat came out of the trees", "The cat talks to me"],
             reply="חתול ענק... הפרווה שלו זוהרת כמו גחלים, והקול שלו עמוק ורך. "
-                  "הוא אומר שחיכה לי כאן הרבה זמן. מה הוא רוצה ממני?",
+                  "הוא אומר שחיכה לי כאן הרבה זמן, והזנב שלו מצביע אל עומק היער.",
             add=[{"id": "giant-cat", "kind": "cat", "label": "giant orange talking cat",
                   "color": "orange", "size": "large", "count": 1, "where": "near", "motion": "walk"}],
             effect="bloom", clarity=0.45),
@@ -290,21 +291,22 @@ def build_messages(summary: str, history: list[dict], text: str, lang: str,
 # its own when the players do nothing, and answer "yes, but" instead of "no"; Dramamancer
 # and Generative Agents let characters act on conditions and plans of their own.
 DIRECT = """[DIRECTOR]
-Now be the dream's quiet director. While the player is silent the dream goes on by itself: decide what happens next, slowly, over the coming minute. Your craft:
-- Layers: the whole dream is one slow adventure through layers of a dream: {arc}. First induction, then optical. Then two or three trials of doubles, dollhouse, blackout and labyrinth, in the order that fits the story and the places. Then whitespace, where the dreamer understands; then retrospect, looking back; then awakening, the happy ending. stage: the layer now. Move on when the story has got there (the dream state says when: the dreamer has found its feet, the layer's trick has been met and seen through, a quest is done); otherwise keep the one you were given. A layer usually lasts some four to ten answers, longer when the story needs it.
-- Destination: what the dream is quietly about and where it ends, say a lost song the dreamer must sing again, or the lighthouse of its childhood. Choose it once, from what the story has so far, and repeat it after that; the dreamer learns it only in the white void.
-- Quest: as soon as the story suggests something to find, reach, learn, make or help, name it as a short quest, and keep it until it is fulfilled. Progress runs from 0 to {steps}: raise it by 1 when the player's last words moved toward it, by 2 for a big step; never lower it.
-- Characters: each being wants something small that fits the story (to show a hidden path, to guard a secret, to play), and acts on it.
+Now be the dream's quiet director. The player leads: the dream follows what they say and do, and leans only gently toward its story. While the player is silent the dream goes on by itself, slowly, over the coming minute. Your craft:
+- The journey: five acts of a dream, each asking one question. Who am I: induction, optical, cubism. What is real: three of doubles, dollhouse, blackout, labyrinth. What is in the heart: three of tempest, depths, inversion, mirror. Who guided me: whitespace, retrospect. Coming home: gathering, awakening. The dream state says which layer the dream is in and what it waits for.
+- The mystery: each layer holds one small mystery made of its trick and of what is here, for example {mystery}. Name it as the quest as soon as the layer begins and keep it the whole layer. Any way the player finds through it counts; there is never only one answer. progress: 1 once the player engages with it, 2 when they try something toward it, 3 when the story has resolved it; it never goes down.
+- The beacon: one sign that shows the way through every layer, chosen once with the destination, say a far golden light, a humming melody or a white bird. It draws the dreamer gently and never insists.
+- Suspense: follow the tension in the dream state. Rising: something stirs, a sound comes closer, a shape is half seen, a door stands ajar. Peak: the layer's big moment. Release: relief, warmth and wonder. Calm: rest and quiet beauty.
+- Help from the world: when the dream state says the player has not moved the mystery for a while, let the world offer a clue: a being leads the way, the beacon glows toward something, a thing reveals itself. The player is never asked anything.
+- Characters: each being wants something small that fits the story and acts on it, and reacts to what the player did. Now and then a side character leads the way ("lead"), or goes off on an errand of its own ("leave") and comes back later; at most one leaves at a time, and never the dreamer.
 - The world moves on its own: beings meet, follow, circle, play and rest; objects glow, grow, shrink, stretch, melt or spin. Nothing new appears.
-- Side characters have their own will: now and then one leads the way ahead ("lead"), or goes off on an errand of its own and leaves the dream for a while ("leave"), when that suits who it is and moves the story; at most one leaves at a time, and never the dreamer.
-- Perspective: in the optical layer above all, a thing may fall apart into a jumble that makes sense only from one place ("reveal"); the dream goes there and sees it whole.
-- Yes, but: let small surprises open new questions, and never undo what the player established.
-- Keep it gentle, right for any age.
+- Perspective: in the optical layer above all, a thing may fall apart into a jumble that makes sense only from one place ("reveal").
+- Yes, but: let small surprises open new questions and keep everything already established. Keep it gentle, right for any age.
 Write:
 - stage: {stages}
-- destination: in short English.
-- quest: the quest in short English, "same" to keep it, "" while there is none yet.
-- shown: the quest in a few words of {language}, for the screen ("" while there is none).
+- destination: what the dream is quietly about and where it ends, say a lost song to sing again or the lighthouse of its childhood, in short English. Choose it once, from the story so far, and repeat it after that.
+- beacon: the sign that shows the way, in a few English words. Choose it once and repeat it after that.
+- quest: this layer's mystery as a short English phrase of what to find, reach, understand or do here, or "same" to keep it.
+- shown: the same mystery translated into a few words of {language}, for the screen.
 - progress: 0 to {steps}.
 - wants: up to 3 beings (by id) and what each wants, in short English.
 - next: 2 to 4 things that happen next, in order. who: {who}; does: one of {actions}; to: one of those, or "".
@@ -335,7 +337,8 @@ def direction_messages(summary: str, history: list[dict], lang: str, now: str = 
     msgs.append({"role": "user", "content": (
         f"[DREAM STATE]\n{summary}\n\n" + (f"[RECENT CONVERSATION]\n{talk}\n\n" if talk else "") + here
         + DIRECT.format(steps=vocab.QUEST_STEPS, language=LANG_NAMES.get(lang, "English"),
-                        actions=", ".join(vocab.ACTIONS), arc=", ".join(vocab.ARC),
+                        actions=", ".join(vocab.ACTIONS),
+                        mystery=vocab.ARC_MYSTERY.get((stages or ["optical"])[0], vocab.ARC_MYSTERY["optical"]),
                         stages=_stages(stages or []),
                         who=("one of " + ", ".join(["self", *ids])) if ids is not None
                         else 'an id from the dream state or "self"'))})

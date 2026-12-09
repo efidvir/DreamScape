@@ -162,7 +162,7 @@ def test_every_director_word_has_a_builder():
     js = (ROOT / "web" / "static" / "js" / "dream")
     builders = (js / "things.js").read_text().split("export const BUILDERS = {")[1].split("};")[0]
     places = (js / "settings.js").read_text().split("const BUILD = {")[1]
-    assert len(kinds) == 41 and len(settings) == 13
+    assert len(kinds) == 41 and len(settings) == 14
     for k in kinds:
         assert re.search(rf"\b{k}\b", builders), f"no 3D builder for '{k}'"
     for s in settings:

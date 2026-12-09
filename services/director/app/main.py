@@ -607,6 +607,7 @@ async def _turn_events(body: TurnIn):
         # what the player's own words named comes clear at once on the page; the rest the
         # dreamer still has to understand
         change["named"] = sorted(_named(sess, text) & set(sess.things))
+        sess.note_named(change["named"])
         if sess.voice == "neutral":
             sess.voice = hebrew.self_gender(out.reply) or "neutral"   # its words chose a gender
         reply = out.reply
@@ -676,11 +677,13 @@ async def _direction(sess, pictures: bool) -> tuple[dict, str]:
     schema = direction_schema(ids, stages)
 
     def build(**kw):
-        return prompt.direction_messages(sess.summary(), sess.history, sess.lang, sess.now_line(),
+        return prompt.direction_messages(sess.summary(director=True), sess.history, sess.lang, sess.now_line(),
                                          pictures=pictures, ids=ids, stages=stages, **kw)
     level, refused = 0, None
     while True:
         msgs, level = _fitting(build, DIRECTION_TOKENS, level, refused)
+        log.info("quiet minute for %s: prompt of %d characters (shortened %d times)", sess.id[:8],
+                 sum(len(m["content"]) for m in msgs), level)
         written = ""
         try:
             async with aclosing(llm.chat_stream(msgs, schema, max_tokens=DIRECTION_TOKENS,

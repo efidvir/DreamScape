@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -23,6 +24,26 @@ NO_WEATHER = {"space", "moon", "underwater", "cave"}
 SCENERY = {"tree", "flower", "mushroom", "rock", "water", "fireflies", "cloud", "house",
            "castle", "fire", "rainbow", "crystal", "portal", "sun", "moon", "planet", "star",
            "other"}
+# Plain backdrop, which the journey's ending does not bring back.
+BACKGROUND = {"tree", "flower", "mushroom", "rock", "water", "fireflies", "cloud", "star", "rainbow",
+              "sun", "moon", "planet"}
+BEINGS = {"fairy", "butterfly", "bird", "fish", "cat", "dog", "wolf", "horse", "dragon", "person", "ghost"}
+# Things the dream itself keeps: they go wherever the dreamer goes.
+OWN = ("beacon", "keepsake")
+
+
+def _beacon_kind(sign: str) -> str:
+    """How the beacon is drawn: a bird, a star, a lantern, drifting lights for a melody, or a
+    glowing orb for a light."""
+    t = sign.lower()
+    for words, kind in ((("bird", "dove", "owl", "swan", "gull", "crane"), "bird"),
+                        (("star",), "star"), (("lantern", "lamp", "candle"), "lantern"),
+                        (("butterfly", "moth"), "butterfly"), (("fish", "whale", "dolphin"), "fish"),
+                        (("song", "melody", "music", "hum", "bell", "chime", "voice"), "fireflies"),
+                        (("flame", "fire", "ember"), "fire")):
+        if any(w in t for w in words):
+            return kind
+    return "orb"
 
 
 @dataclass
@@ -84,7 +105,16 @@ class Session:
     visited: list[str] = field(default_factory=lambda: ["induction"])
     arc_turn: int = 0                # the turn the dream last went to a new layer
     destination: str = ""
+    beacon: str = ""                 # the sign that shows the way through every layer
     departed: dict[str, dict] = field(default_factory=dict)
+    ready: bool = False              # this layer's mystery is resolved: the door of light opens
+    arrived: bool = False            # the dream has just come into a new layer
+    moved_turn: int = 0              # the turn the player last moved the mystery on
+    asked: bool = False              # the last answer ended with a question
+    said_at: float = 0.0             # when the player last spoke
+    met: dict[str, dict] = field(default_factory=dict)       # who and what the player brought
+    mentions: dict[str, int] = field(default_factory=dict)   # how often the player named each
+    keepsake: dict = field(default_factory=dict)             # what the dreamer keeps from the dream
     history: list[dict] = field(default_factory=list)
     created: float = field(default_factory=time.time)
     updated: float = field(default_factory=time.time)
@@ -100,8 +130,8 @@ class Session:
             "ended": self.ended,
         }
 
-    def summary(self) -> str:
-        """Compact state description for the prompt."""
+    def summary(self, director: bool = False) -> str:
+        """Compact state description for the prompt (the quiet director's sees a little more)."""
         lines = []
         if self.facts:
             lines.append("What the player has established so far:")
@@ -125,27 +155,67 @@ class Session:
         if self.departed:
             lines.append("Gone their own way (they may come back): "
                          + ", ".join(d["label"] or d["kind"] for d in list(self.departed.values())[-4:]) + ".")
+        act = vocab.ACT_OF.get(self.layer, 0)
         stay = self.turn - self.arc_turn
-        lines.append(f"The dream's layer: {self.layer}, for {stay} answer{'' if stay == 1 else 's'} now. "
+        lines.append(f"The dream's layer: {self.layer} (act {act + 1} of {len(vocab.ACTS)}, "
+                     f"{vocab.ACTS[act]['name']}?), for {stay} answer{'' if stay == 1 else 's'} now. "
                      f"{vocab.ARC_WORDS[self.layer]}")
+        if self.arrived:
+            lines.append("You have just come through a door of light into this layer: show what is new and strange here.")
         onward = " or ".join(self.onward())
-        if onward and stay >= vocab.LAYER_LONG:
-            lines.append(f"The dream has stayed in this layer a long while: let the story carry it on to {onward} now.")
+        late = self.layer in ("whitespace", "retrospect", "gathering", "awakening")
+        if self.ready and onward:
+            lines.append(f"This layer's mystery is resolved: the way on to {onward} is opening.")
+        elif onward and stay >= vocab.LAYER_LONG:
+            lines.append("The dream has stayed in this layer a long while: let what the player does next resolve its mystery.")
         elif onward and stay >= vocab.LAYER_PACE:
             lines.append(f"The dream can go on to {onward} once {vocab.ARC_READY[self.layer]}.")
-        if self.destination and self.layer not in ("whitespace", "retrospect", "awakening"):
+        if self.beacon and not late:
+            lines.append(f"The beacon, {self.beacon}, shows the way through every layer: the dreamer is drawn to it, never pushed.")
+        if self.destination and not late:
             lines.append(f"It is slowly heading for: {self.destination}. Let it show only in signs and hints.")
         elif self.destination:
             lines.append(f"What it was about all along: {self.destination}.")
+        if late and self.beacon:
+            lines.append(f"The beacon you followed, {self.beacon}, was the player's voice guiding you all along.")
+        if self.layer == "gathering" and self.met:
+            lines.append("Everyone you met comes back to celebrate: "
+                         + ", ".join(m["label"] or m["kind"] for m in list(self.met.values())[-10:])
+                         + ". Greet and thank each of them; play, laugh and light up the sky.")
+        if self.keepsake and self.layer in ("retrospect", "gathering", "awakening"):
+            lines.append(f"You keep one thing from the dream: {self.keepsake['label']}.")
         if self.layer == "awakening":
-            lines.append("Bring the dream to its happy ending: close it warmly within a few answers, then set ending to true.")
+            lines.append("Wake up in your room at dawn with the keepsake beside you, thank the voice that brought "
+                         "you home, close the dream warmly within a few answers, then set ending to true.")
         if self.fulfilled:
-            lines.append(f"Your quest is fulfilled: {self.fulfilled}. Celebrate it; a new wish may appear.")
+            lines.append(f"This layer's mystery is resolved: {self.fulfilled}. Celebrate it: a door of light opens toward the beacon.")
         elif self.quest:
-            lines.append(f"Your quest: {self.quest} ({self.progress} of {vocab.QUEST_STEPS} done).")
+            lines.append(f"This layer's mystery: {self.quest} ({self.progress} of {vocab.QUEST_STEPS}).")
+        lines.append(f"Tension now: {self.tension()}.")
         if self.hint:
             lines.append(f"Meanwhile: {self.hint}")
+        if director:
+            if self.said_at and time.time() - self.said_at >= vocab.QUIET_AFTER_S:
+                lines.append("The player has been quiet for a while: the dream drifts calmly and waits. Nothing urgent.")
+            elif self.quest and self.turn - max(self.arc_turn, self.moved_turn) >= 3:
+                lines.append("The player has not moved the mystery for a while: let the world offer a clue "
+                             "(a being leads the way, the beacon glows toward something, a thing reveals itself).")
+        elif self.asked:
+            lines.append("Your last answer ended with a question: end this one on an image, a sound or a feeling.")
         return "\n".join(lines)
+
+    def tension(self) -> str:
+        """How the layer's story stands: calm on arrival and while the player rests, rising as
+        the mystery stirs, peak just before it resolves, release once it has."""
+        if self.fulfilled or self.ready:
+            return "release"
+        if self.said_at and time.time() - self.said_at >= vocab.QUIET_AFTER_S:
+            return "calm"
+        if self.quest and self.progress >= vocab.QUEST_STEPS - 1:
+            return "peak"
+        if self.turn - self.arc_turn >= 2 or self.progress >= 1:
+            return "rising"
+        return "calm"
 
     def now_line(self) -> str:
         """One plain sentence of where and what the dreamer is right now."""
@@ -162,75 +232,151 @@ class Session:
 
     # ------------------------------------------------------------------ updates
     def apply_direction(self, d: Direction) -> dict:
-        """What the quiet director decided between turns. A quest only moves forward; when
-        it is complete the next answer celebrates it and a new one may begin."""
-        if d.quest == "" and self.quest and self.progress < vocab.QUEST_STEPS:
-            pass                                       # a quest is never dropped half-way
-        elif d.quest not in ("same", "") and _same_quest(d.quest, self.quest):
-            self.quest = d.quest                       # the same quest, said more precisely
-        elif d.quest not in ("same", "") and d.quest.lower() != self.quest.lower():
-            if self.quest and self.progress >= vocab.QUEST_STEPS - 1:
-                self.quests_done += 1                  # it was all but done: count it
-            self.quest, self.progress = d.quest, 0
-        if d.shown and self.quest:
-            self.quest_shown = d.shown
-        if d.progress is not None and self.quest:
-            self.progress = max(self.progress, min(vocab.QUEST_STEPS, d.progress, self.progress + 2))
-        done = False
-        if self.quest and self.progress >= vocab.QUEST_STEPS:
-            self.fulfilled, done = self.quest, True
-            self.quests_done += 1
-            self.quest, self.quest_shown, self.progress = "", "", 0
-        self.wants.update({k: v for k, v in d.wants.items() if k in self.things})
-        self.hint = d.hint
+        """What the quiet director decided between turns. Each layer holds one mystery; when the
+        player's own way through resolves it, a door of light opens to the next layer (and the
+        dream moves on by itself when a layer has lasted long). The destination and the beacon
+        are chosen once."""
+        added: list[str] = []
+        removed: list[str] = []
         if not self.destination and d.destination:
             self.destination = d.destination
-        stage = d.stage
-        if stage in ("", self.layer) and self.turn - self.arc_turn >= vocab.LAYER_MAX and self.onward():
-            # A dream never stays in one layer for good: it moves on as far as it may.
-            onward = self.onward()
-            stage = "whitespace" if "whitespace" in onward else onward[0]
-        if stage and stage != self.layer and self.turn - self.arc_turn >= 2 and self._may_go(stage):
-            self.layer, self.arc_turn = stage, self.turn
-            self.visited.append(stage)
+        if not self.beacon and d.beacon:
+            self.beacon = d.beacon
+        if self.beacon and self.layer != "awakening" and "beacon" not in self.things:
+            self.things["beacon"] = self._beacon_thing()
+            added.append("beacon")
+        # The layer's mystery: one, named once, and only moving forward.
+        if not self.quest and not self.ready and d.quest not in ("same", ""):
+            self.quest, self.progress, self.moved_turn = d.quest, 0, self.turn
+        elif self.quest and d.quest not in ("same", "") and _same_quest(d.quest, self.quest):
+            self.quest = d.quest                       # the same mystery, said more precisely
+        if self.quest:
+            # on screen in the player's language: the model's words for it when they are in that
+            # language, otherwise the mystery itself
+            he = bool(re.search(r"[\u0590-\u05ff]", d.shown))
+            if self.lang == "he" and he:
+                self.quest_shown = d.shown
+            elif not self.quest_shown or self.lang != "he":
+                self.quest_shown = self.quest
+        done = False
+        if self.layer == "induction" and self.quest and self.self_form != "wisp" and self.setting["kind"] != "void":
+            # the dreamer knows what it is and where: the induction is done
+            self.progress, d.progress = max(self.progress, vocab.QUEST_STEPS - 1), vocab.QUEST_STEPS
+        if d.progress is not None and self.quest:
+            progress = max(self.progress, min(vocab.QUEST_STEPS, d.progress, self.progress + 2))
+            if progress > self.progress:
+                self.moved_turn = self.turn
+            self.progress = progress
+            if self.progress >= vocab.QUEST_STEPS:
+                self.fulfilled, done, self.ready = self.quest, True, True
+                self.quests_done += 1
+                self.quest, self.quest_shown, self.progress = "", "", 0
+        self.wants.update({k: v for k, v in d.wants.items() if k in self.things})
+        self.hint = d.hint
+        # The way on.
+        stay, onward, go = self.turn - self.arc_turn, self.onward(), ""
+        if onward and stay >= vocab.LAYER_MIN and (
+                self.ready or (d.stage in onward and stay >= vocab.LAYER_PACE) or stay >= vocab.LAYER_MAX):
+            go = d.stage if d.stage in onward else onward[zlib.crc32(f"{self.id}{len(self.visited)}".encode()) % len(onward)]
+        if go:
+            a, r = self._enter(go)
+            added += [t for t in a if t not in added]
+            removed += r
         # A side character may go its own way: it walks off, and the dream remembers it.
         left = []
         for b in d.next:
             t = self.things.get(b["who"])
-            if b["does"] == "leave" and t and b["who"] not in left:
+            if b["does"] == "leave" and t and b["who"] not in left and b["who"] not in OWN:
                 self.departed[b["who"]] = {"label": t.get("label", ""), "kind": t.get("kind", "")}
                 del self.things[b["who"]]
                 self.wants.pop(b["who"], None)
                 left.append(b["who"])
         self.directed = self.turn
         self.updated = time.time()
-        return {"quest": self.quest, "shown": self.quest_shown, "progress": self.progress,
-                "steps": vocab.QUEST_STEPS, "fulfilled": done, "next": d.next, "wants": dict(self.wants),
-                "stage": self.layer, "left": left}
+        out = {"quest": self.quest, "shown": self.quest_shown, "progress": self.progress,
+               "steps": vocab.QUEST_STEPS, "fulfilled": done, "next": d.next, "wants": dict(self.wants),
+               "stage": self.layer, "act": vocab.ACT_OF.get(self.layer, 0), "passage": bool(go),
+               "tension": self.tension(), "left": left}
+        if added or removed:
+            out.update(scene=self.scene(), added=added, removed=removed)
+        return out
+
+    def _enter(self, stage: str) -> tuple[list[str], list[str]]:
+        """Through the door of light into the next layer. The last acts bring their own scenes:
+        the walk back chooses a keepsake, the celebration brings everyone back, and the waking
+        is a room at dawn with the keepsake beside the dreamer."""
+        self.layer, self.arc_turn, self.moved_turn = stage, self.turn, self.turn
+        self.visited.append(stage)
+        self.ready, self.arrived, self.hint = False, True, ""
+        self.quest, self.quest_shown, self.progress = "", "", 0
+        added, removed = [], []
+        if stage in ("retrospect", "gathering", "awakening") and not self.keepsake:
+            self.keepsake = self._choose_keepsake()
+        if stage == "gathering":
+            for tid, m in list(self.met.items())[-10:]:
+                if tid in self.things or len(self.things) >= vocab.MAX_THINGS:
+                    continue
+                self.things[tid] = asdict(Thing(id=tid, kind=m["kind"], label=m["label"], color=m["color"],
+                                                where="around",
+                                                motion=vocab.DEFAULT_MOTION.get(m["kind"], "float"),
+                                                born=self.turn))
+                self.departed.pop(tid, None)
+                added.append(tid)
+        if stage == "awakening":
+            removed = list(self.things)
+            self.things, self.wants = {}, {}
+            self.setting = {"kind": "bedroom", "time": "dawn", "weather": "clear"}
+            if self.keepsake:
+                self.things["keepsake"] = asdict(Thing(
+                    id="keepsake", kind=self.keepsake["kind"], label=self.keepsake["label"],
+                    color=self.keepsake.get("color", ""), size="small", where="near", born=self.turn))
+                added.append("keepsake")
+        return added, removed
+
+    def _beacon_thing(self) -> dict:
+        kind = _beacon_kind(self.beacon)
+        return asdict(Thing(id="beacon", kind=kind, label=self.beacon, color="gold", size="small",
+                            count=12 if kind == "fireflies" else 1, where="far",
+                            motion="fly" if kind == "bird" else "pulse", born=self.turn))
+
+    def _choose_keepsake(self) -> dict:
+        """The thing the player named most, an object if there is one; a being becomes a small
+        carved figure of itself."""
+        order = list(self.met)
+        pool = [t for t in order if self.met[t]["kind"] not in BEINGS] or order
+        if not pool:
+            return {}
+        tid = max(pool, key=lambda t: (self.mentions.get(t, 0), -order.index(t)))
+        m = self.met[tid]
+        label = m["label"] or m["kind"]
+        if m["kind"] in BEINGS:
+            return {"kind": "other", "label": f"a small carved figure of the {label}", "color": m.get("color", "")}
+        return {"kind": m["kind"], "label": f"the {label} from the dream", "color": m.get("color", "")}
+
+    def note_named(self, ids) -> None:
+        """The player named these: the one named most becomes the keepsake."""
+        for tid in ids:
+            self.mentions[tid] = self.mentions.get(tid, 0) + 1
 
     def onward(self) -> list[str]:
         """The layers the dream may go on to from here, now."""
         return [v for v in vocab.ARC if v != self.layer and self._may_go(v)]
 
     def _may_go(self, layer: str) -> bool:
-        """Where the dream may go from its layer: down from induction to optical, then to a
-        trial; from a trial to another; to the void after two trials and a finished quest (or
-        after three trials); then back up through retrospect to the awakening, which waits
-        for a second quest (or a long look back)."""
-        here, trials = self.layer, [v for v in self.visited if v in vocab.TRIALS]
-        if layer not in vocab.ARC or layer in self.visited and layer not in vocab.TRIALS:
+        """Where the dream may go from its layer: within an act, its next stage (in order, or
+        any not yet played); once the act has played its stages, into the next act."""
+        if layer not in vocab.ARC or layer in self.visited:
             return False
-        if here == "induction":
-            return layer == "optical"
-        if here == "optical" or here in vocab.TRIALS:
-            if layer in vocab.TRIALS:
-                return layer not in trials and len(trials) < 3
-            return layer == "whitespace" and len(trials) >= 2 and (self.quests_done >= 1 or len(trials) >= 3)
-        if here == "whitespace":
-            return layer == "retrospect"
-        if here == "retrospect":
-            return layer == "awakening" and (self.quests_done >= 2 or self.turn - self.arc_turn >= vocab.LAYER_LONG)
-        return False
+        here = vocab.ACT_OF.get(self.layer, 0)
+        act, played = vocab.ACTS[here], [v for v in self.visited if vocab.ACT_OF.get(v) == here]
+        if len(played) < act["play"]:
+            if vocab.ACT_OF[layer] != here:
+                return False
+            return layer == act["stages"][len(played)] if act["ordered"] else True
+        if here + 1 >= len(vocab.ACTS) or vocab.ACT_OF[layer] != here + 1:
+            return False
+        nxt = vocab.ACTS[here + 1]
+        return layer == nxt["stages"][0] if nxt["ordered"] else True
 
     def remember(self, role: str, text: str) -> None:
         self.history.append({"role": role, "text": text, "turn": self.turn})
@@ -257,6 +403,8 @@ class Session:
         ids of things the player's words or the reply named (they come along to a new place);
         `moved`: the player went somewhere new that keeps the kind of place (another forest)."""
         self.turn += 1
+        self.said_at = time.time()
+        self.asked = out.reply.rstrip().rstrip('"\u201d\u05f4').endswith(("?", "\u061f"))
         if self.fulfilled:              # the storyteller has had its turn to celebrate it
             self.fulfilled = ""
         added, changed, removed = [], [], []
@@ -296,7 +444,7 @@ class Session:
             along = told | {c.id for c in out.change} | set(mentioned)
             for tid in list(self.things):
                 t = self.things[tid]
-                if tid in (told if t["kind"] in SCENERY else along):
+                if tid in OWN or tid in (told if t["kind"] in SCENERY else along):
                     continue
                 del self.things[tid]
                 removed.append(tid)
@@ -338,6 +486,8 @@ class Session:
             else:
                 self.things[tid] = data
                 added.append(tid)
+            if spec.kind not in BACKGROUND and tid not in OWN:
+                self.met[tid] = {"label": spec.label, "kind": spec.kind, "color": spec.color}
 
         for ch in out.change:
             t = self.things.get(ch.id)
@@ -355,7 +505,7 @@ class Session:
         self.wants = {k: v for k, v in self.wants.items() if k in self.things}
         # The dream forgets its oldest things.
         if len(self.things) > vocab.MAX_THINGS:
-            old = sorted((t for t in self.things.values() if t["id"] not in added),
+            old = sorted((t for t in self.things.values() if t["id"] not in added and t["id"] not in OWN),
                          key=lambda t: t["born"])
             for t in old[: len(self.things) - vocab.MAX_THINGS]:
                 del self.things[t["id"]]
@@ -363,6 +513,7 @@ class Session:
 
         base = min(0.8, 0.12 + 0.06 * self.turn)
         self.clarity = base if out.clarity is None else 0.5 * base + 0.5 * out.clarity
+        self.arrived = False            # the storyteller has shown the new layer
         if out.ending:
             self.ended = True
             if effect == "none":

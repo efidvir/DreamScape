@@ -18,6 +18,7 @@ export const dreamU = {
   uBristle: { value: 0.55 },        // how much its bristle streaks show
   uBoil: { value: 0.6 },            // how much strokes shimmer, like a hand-painted film
   uScope: { value: 0 },             // how narrow attention is: outside it, things melt away
+  uCube: { value: 0 },              // the cubist layer: strokes gather in square cells
   uAttend: { value: new THREE.Vector2(0, 0) },   // where attention is, on screen (-1..1)
   uSunDir: { value: new THREE.Vector3(-0.4, 0.25, -0.88).normalize() },
   uSunColor: { value: new THREE.Color(1, 0.86, 0.7) },
@@ -26,7 +27,7 @@ export const dreamU = {
 const VS = `
 uniform float uTime, uFocus, uAperture, uHaze, uViewH, uFogDensity, uAspect, uStroke;
 uniform float uSize, uForm, uWander, uTintAmt, uSelfLit, uFogScale, uDof;
-uniform float uKnown, uScope, uBoil, uAnaK;
+uniform float uKnown, uScope, uBoil, uAnaK, uCube;
 uniform vec2 uAttend;
 uniform vec3 uAnaV;
 uniform vec3 uLight, uFogColor, uTint, uSunDir, uSunColor;
@@ -126,6 +127,15 @@ void main(){
   float tick = floor(uTime * 2.4 + aSeed * 5.0);
   float b1 = fract(sin((aSeed * 91.3 + tick) * 12.9898) * 43758.5453) - 0.5;
   float b2 = fract(sin((aSeed * 47.1 + tick) * 78.233) * 43758.5453) - 0.5;
+  // cubism: the world comes apart into blocks that hang in the air, each drifting a little
+  // its own way (bigger far away); the dreamer, near, stays whole
+  if (uCube > 0.001) {
+    float far = length(wp.xyz - cameraPosition), cell = 1.2 + 0.06 * far;
+    vec3 id = floor(wp.xyz / cell);
+    vec3 h = vec3(dh(id), dh(id + 7.1), dh(id + 13.7)) - 0.5;
+    float bob = sin(uTime * 0.4 + dh(id + 3.3) * 6.283) * 0.15;
+    wp.xyz += (h * vec3(0.5, 1.2, 0.5) * 0.6 + vec3(0.0, bob, 0.0)) * cell * uCube * smoothstep(5.0, 11.0, far);
+  }
   vec4 mv = viewMatrix * wp;
   float depth = max(-mv.z, 0.05);
   mv.xy += vec2(b1, b2) * uBoil * uSize * aSize * 0.3;

@@ -158,6 +158,7 @@ PLACE_WORDS = {
     "mountains": "high mountains and valleys", "cave": "a vast glowing cave", "city": "a quiet city",
     "space": "outer space, nebulae and stars", "moon": "the grey surface of the moon, black starry sky",
     "clouds": "above a sea of clouds", "snow": "a snowy land", "underwater": "deep under the sea, rays of light",
+    "bedroom": "a cozy bedroom, soft morning light through the window, a warm bed",
 }
 TIME_WORDS = {"night": "at night", "dawn": "at dawn", "day": "in daylight", "dusk": "at dusk"}
 WEATHER_WORDS = {"mist": "misty", "rain": "rain falling", "snow": "snow falling", "storm": "a storm"}
@@ -521,11 +522,17 @@ class Dreamer:
         except Exception as e:  # noqa: BLE001 - a quiet minute can always be skipped
             log.info("quiet minute for %s skipped: %s: %s", self.session[:8], type(e).__name__, e)
             return
-        if d.get("next") or d.get("quest") or d.get("fulfilled"):
+        if d.get("scene"):                  # the director changed the cast or the place itself
+            await self.send({"type": "scene", "scene": d["scene"], "added": d.get("added", []),
+                             "changed": [], "removed": d.get("removed", []), "named": [],
+                             "effect": "bloom" if d.get("passage") else "none", "ending": False})
+            self.request_pictures(d["scene"], d.get("added", []), "")
+        if d.get("next") or d.get("quest") or d.get("fulfilled") or d.get("passage"):
             await self.send({"type": "beats", "next": d.get("next", []), "quest": d.get("shown") or "",
-                             "progress": d.get("progress", 0), "steps": d.get("steps", 6),
+                             "progress": d.get("progress", 0), "steps": d.get("steps", 3),
                              "fulfilled": bool(d.get("fulfilled")), "stage": d.get("stage", ""),
-                             "left": d.get("left", [])})
+                             "act": d.get("act", 0), "passage": bool(d.get("passage")),
+                             "tension": d.get("tension", ""), "left": d.get("left", [])})
 
     async def transcribe(self, audio: bytes, mime: str, lang_hint: str | None) -> str | None:
         """The words heard, "" for silence, None when hearing failed."""

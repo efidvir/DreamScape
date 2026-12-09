@@ -11,7 +11,8 @@ export const STR = {
     parts: { director: 'מספר הסיפור', stt: 'שמיעה', tts: 'קול' },
     waking: 'החלום מתעורר…', ready: 'החלום מוכן.',
     waiting: { director: 'מספר הסיפור עוד מתעורר. המילים שלכם מחכות ויענו ברגע שיהיה מוכן.', stt: 'השמיעה עוד נטענת. ההקלטה שלכם מחכה ותפוענח ברגע שתהיה מוכנה.' },
-    fin: 'החלום התפוגג אל האור.', again: 'לחלום שוב',
+    fin: 'החלום התפוגג אל האור.', again: 'לחלום שוב', keep: 'לשמור את הגלויה', postcard: 'החלום שלי',
+    acts: ['מי אני?', 'מה אמיתי?', 'מה בלב?', 'מי הדריך אותי?', 'חוזרים הביתה'],
   },
   en: {
     tagline: 'Close your eyes. Now open them.', enter: 'Enter the dream',
@@ -24,7 +25,8 @@ export const STR = {
     parts: { director: 'storyteller', stt: 'hearing', tts: 'voice' },
     waking: 'The dream is waking up…', ready: 'The dream is ready.',
     waiting: { director: 'The storyteller is still waking up. Your words are waiting and will be answered as soon as it is ready.', stt: 'Hearing is still loading. Your recording is waiting and will be heard as soon as it is ready.' },
-    fin: 'The dream dissolves into light.', again: 'Dream again',
+    fin: 'The dream dissolves into light.', again: 'Dream again', keep: 'Keep the postcard', postcard: 'My dream',
+    acts: ['Who am I?', 'What is real?', 'What is in the heart?', 'Who guided me?', 'Coming home'],
   },
 };
 
@@ -42,10 +44,12 @@ export class UI {
     this.el('tagline').textContent = s.tagline; this.el('enter').textContent = s.enter; this.el('hint').textContent = s.hint;
     this.el('say').placeholder = s.say; this.el('new-dream').textContent = s.newDream;
     this.el('fin-text').textContent = s.fin; this.el('fin-again').textContent = s.again;
+    this.el('fin-keep').textContent = s.keep;
     if (this.lastServices) { this.setStatus(this.lastServices); this.waking(this.lastServices); }
   }
 
   dreamer(text) {
+    this.lastWords = text;
     const p = this.el('dreamer-line');
     clearTimeout(this.dreamerTimer);
     const shown = p.classList.contains('show') ? p.textContent : '';
@@ -147,6 +151,54 @@ export class UI {
       return dot;
     }));
     requestAnimationFrame(() => box.classList.add('show'));
+  }
+
+  // A new act of the journey: its number and its question, large and faint for a while.
+  act(i) {
+    const names = STR[this.lang].acts, box = this.el('act');
+    if (!box || !names[i]) return;
+    this.el('act-num').textContent = ['I', 'II', 'III', 'IV', 'V'][i];
+    this.el('act-name').textContent = names[i];
+    box.hidden = false; box.classList.remove('show');
+    requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('show')));
+    clearTimeout(this.actTimer);
+    this.actTimer = setTimeout(() => box.classList.remove('show'), 7000);
+  }
+
+  // The journey's postcard: the places the dream went, and the dreamer's last words.
+  postcard(album, words = this.lastWords || '') {
+    const W = 1200, H = 800, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'), he = this.lang === 'he';
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#fff4e4'); bg.addColorStop(1, '#f1cfbd');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#5a3d36'; g.textAlign = 'center'; g.direction = he ? 'rtl' : 'ltr';
+    g.font = '600 48px Georgia, "Times New Roman", serif';
+    g.fillText(STR[this.lang].postcard, W / 2, 86);
+    const imgs = album.slice(-6), w = 320, h = 160;
+    imgs.forEach((img, i) => {
+      const iw = img.naturalWidth, ih = img.naturalHeight >> 1;
+      if (!iw || ih < 8) return;
+      const col = i % 3, row = Math.floor(i / 3), n = Math.min(3, imgs.length - row * 3);
+      const x = W / 2 + (col - (n - 1) / 2) * 360, y = 225 + row * 225;
+      g.save(); g.translate(x, y); g.rotate(((i * 37) % 7 - 3) * 0.012);
+      g.shadowColor = 'rgba(60, 30, 20, 0.28)'; g.shadowBlur = 16; g.fillStyle = '#fffdf8';
+      g.fillRect(-w / 2 - 12, -h / 2 - 12, w + 24, h + 24);
+      g.shadowBlur = 0; g.drawImage(img, 0, 0, iw, ih, -w / 2, -h / 2, w, h); g.restore();
+    });
+    // the last words, wrapped
+    g.font = 'italic 30px Georgia, "Times New Roman", serif'; g.fillStyle = '#5a3d36';
+    const lines = [], max = W - 200;
+    let line = '';
+    for (const word of words.split(/\s+/)) {
+      const next = line ? line + ' ' + word : word;
+      if (g.measureText(next).width > max && line) { lines.push(line); line = word; } else line = next;
+    }
+    if (line) lines.push(line);
+    const top = imgs.length > 3 ? 655 : imgs.length ? 430 : 360;
+    lines.slice(0, 3).forEach((l, k) => g.fillText(l, W / 2, top + k * 42));
+    g.font = '20px Georgia, serif'; g.fillStyle = '#8a6a5e';
+    g.fillText(new Date().toLocaleDateString(he ? 'he-IL' : 'en-GB', { year: 'numeric', month: 'long', day: 'numeric' }), W / 2, H - 28);
+    return c.toDataURL('image/png');
   }
 
   timings(m) {

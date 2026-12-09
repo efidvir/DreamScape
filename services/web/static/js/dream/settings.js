@@ -26,6 +26,7 @@ const SETTING = {
   moon: { density: 0.012, override: { skyTop: '#000002', skyHorizon: '#07080d', fog: '#0b0c12', hemiSky: '#9aa3b8', hemiGround: '#1b1b20', hemiI: 0.4, key: '#f2f4ff', keyI: 1.05, stars: 1 }, mist: 0.05 },
   clouds: { density: 0.006, override: { skyTop: '#3f78d0' }, mix: ['#b9cce6', 0.3], mist: 0.2 },
   snow: { density: 0.026, mix: ['#9fb2c9', 0.4], mist: 0.35 },
+  bedroom: { density: 0.03, override: { skyTop: '#f2d2bb', skyHorizon: '#ffe2c2', fog: '#e9c8ae', hemiSky: '#fff0dc', hemiGround: '#6b5244', hemiI: 1.1, key: '#ffcf9a', keyI: 1.5, stars: 0 }, mist: 0.12 },
   underwater: { density: 0.055, override: { skyTop: '#021a26', skyHorizon: '#0b5a6e', fog: '#0a4a5c', hemiSky: '#5fd0e0', hemiGround: '#05202a', hemiI: 0.8, key: '#9fe8ff', keyI: 0.8, stars: 0 }, mist: 0.3 },
 };
 
@@ -235,6 +236,53 @@ const BUILD = {
     g.add(flora.trees({ count: pines.length, size: 'large', label: 'pine', color: dark ? '#7f93ae' : '#cfdde8' }, r,
       (i) => pines[i], { glow: dark ? 0.05 : 0.12 }).root);
     return { group: g, heightAt };
+  },
+
+  // The room the dreamer wakes in, at dawn: a warm floor, a bed, a window full of morning light
+  // and a sunbeam across the room.
+  bedroom(r) {
+    const g = new THREE.Group();
+    const box = (w, h, d, c, x, y, z, glow = 0.08) => {
+      const m = new THREE.Mesh(roughen(new THREE.BoxGeometry(w, h, d, 3, 2, 3), 0.02, 3), solid(c, { glow }));
+      m.position.set(x, y, z); g.add(m); return m;
+    };
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 18, 20, 18), solid('#8a5a3c', { glow: 0.1 }));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, 0); g.add(floor);
+    box(20, 7, 0.3, '#e8cdb5', 0, 3.5, -7.5, 0.12);                    // the far wall
+    box(0.3, 7, 16, '#e3c4ab', -9.5, 3.5, 0, 0.1);                     // a side wall
+    // the window and its morning light
+    box(3.6, 0.18, 0.4, '#f4ece2', 2.4, 1.9, -7.25); box(3.6, 0.18, 0.4, '#f4ece2', 2.4, 4.7, -7.25);
+    box(0.18, 2.9, 0.4, '#f4ece2', 0.6, 3.3, -7.25); box(0.18, 2.9, 0.4, '#f4ece2', 4.2, 3.3, -7.25);
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 2.7), new THREE.MeshBasicMaterial({ color: '#fff1d0' }));
+    pane.position.set(2.4, 3.3, -7.3); g.add(pane);
+    box(0.9, 5.2, 0.25, '#d99a8a', -0.2, 3.6, -7.1); box(0.9, 5.2, 0.25, '#d99a8a', 5.0, 3.6, -7.1);   // curtains
+    // the bed, its blanket and pillow, and a little table with a lamp
+    box(3.4, 0.55, 5.2, '#6e4a33', -5.2, 0.3, -4.0); box(3.2, 0.4, 5.0, '#f6efe6', -5.2, 0.75, -4.0, 0.1);
+    box(3.3, 0.22, 3.0, '#7fa0d8', -5.2, 1.02, -3.0, 0.1); box(1.9, 0.35, 0.9, '#fffaf2', -5.2, 1.12, -6.0, 0.12);
+    box(3.4, 1.8, 0.25, '#6e4a33', -5.2, 1.0, -6.6);
+    box(1.0, 1.0, 1.0, '#7a5038', -2.6, 0.5, -6.4);
+    box(0.25, 0.6, 0.25, '#e8d8b0', -2.6, 1.3, -6.4, 0.3);
+    const lamp = glowSprite('#ffd9a0', 1.6, 0.5); lamp.position.set(-2.6, 1.75, -6.4); g.add(lamp);
+    const rug = new THREE.Mesh(new THREE.CircleGeometry(2.6, 28), solid('#c96f6a', { glow: 0.12 }));
+    rug.rotation.x = -Math.PI / 2; rug.position.set(0.3, 0.02, -0.6); g.add(rug);
+    // the sunbeam from the window across the floor, and a few motes floating in it
+    const beam = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 12), new THREE.MeshBasicMaterial({ color: '#fff0c8', transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    beam.position.set(2.0, 2.6, -2.5); beam.rotation.set(-1.05, 0, 0.12); g.add(beam);
+    const motes = new Particles(70, { size: 0.07, colorA: '#fff3d6', twinkle: 0.6, opacity: 0.7, seed: 11 });
+    for (let i = 0; i < 70; i++) motes.setBase(i, 1 + r() * 2.4, 0.5 + r() * 4, -6 + r() * 7);
+    g.add(motes);
+    const pos = motes.geometry.attributes.position.array;
+    return {
+      group: g, heightAt: () => 0,
+      update: (t) => {
+        for (let i = 0; i < 70; i++) {
+          pos[i * 3] = motes.base[i * 3] + Math.sin(t * 0.21 + i) * 0.25;
+          pos[i * 3 + 1] = motes.base[i * 3 + 1] + Math.sin(t * 0.17 + i * 0.7) * 0.3;
+        }
+        motes.touch(); motes.tick(t);
+        beam.material.opacity = 0.08 + 0.03 * Math.sin(t * 0.3);
+      },
+    };
   },
 
   underwater(r) {

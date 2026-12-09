@@ -56,7 +56,11 @@ net.on('status', (m) => { ui.setStatus(m.services); ui.waking(m.services); })
   .on('scene', (m) => {
     world.applyScene(m.scene, m);
     if (m.scene.setting) sound.setPlace(m.scene.setting.kind, m.scene.setting.time);
-    if (m.scene.ended) setTimeout(() => { document.body.classList.add('finished'); $('fin').hidden = false; $('fin').classList.remove('gone'); }, 12000);
+    if (m.scene.ended) setTimeout(() => {
+      // the journey's postcard: the places the dream went and its last words, to keep
+      try { const card = ui.postcard(world.album); $('fin-card').src = card; $('fin-keep').href = card; } catch (e) { console.warn('dreamscape: postcard', e); }
+      document.body.classList.add('finished'); $('fin').hidden = false; $('fin').classList.remove('gone');
+    }, 12000);
   })
   .on('reply', (m) => { ui.clearWaiting(); ui.dreamer(m.text); if ($('lang').value === 'auto' && m.lang) ui.setLang(m.lang); })
   .on('audio', (m) => sound.play(m.url))
@@ -67,7 +71,14 @@ net.on('status', (m) => { ui.setStatus(m.services); ui.waking(m.services); })
   .on('timings', (m) => ui.timings(m))
   .on('writing', (m) => { dream.storytellerBusy = !!m.on; })
   // The quiet minute: what happens next by itself, and the dream's quest.
-  .on('beats', (m) => { world.life.plan(m.next); ui.quest(m.quest, m.progress, m.steps, m.fulfilled); if (m.stage) world.setArc(m.stage); });
+  .on('beats', (m) => {
+    world.life.plan(m.next); ui.quest(m.quest, m.progress, m.steps, m.fulfilled);
+    if (m.stage) world.setArc(m.stage);
+    if (m.tension) world.setTension(m.tension);
+    if (m.passage) world.passage();                     // a door of light into the next layer
+    if (typeof m.act === 'number' && m.act !== shownAct) { shownAct = m.act; ui.act(m.act); }
+  });
+let shownAct = -1;                                      // the act whose title was last shown
 world.life.onNeed = () => net.send({ type: 'more' });
 
 // Before entering, the card shows what is still loading (the live link starts on entering).
@@ -122,7 +133,8 @@ $('lang').addEventListener('change', () => {
 });
 $('mute').addEventListener('click', () => { const m = !sound.muted; sound.setMuted(m); $('mute').setAttribute('aria-pressed', String(m)); });
 function newDream() {
-  sound.stopVoice(); world.ended = false; document.body.classList.remove('finished');
+  sound.stopVoice(); world.ended = false; document.body.classList.remove('finished'); shownAct = -1;
+  $('fin-card').removeAttribute('src'); $('fin-keep').setAttribute('href', '#');
   $('fin').classList.add('gone'); setTimeout(() => { $('fin').hidden = true; }, 2400);
   net.reset();
 }
@@ -131,4 +143,4 @@ $('fin-again').addEventListener('click', newDream);
 window.addEventListener('keydown', (e) => { if (e.key === 'F2') $('timings').hidden = !$('timings').hidden; });
 
 // Handy for testing from the console: dreamscape.say('you are a fairy').
-window.dreamscape = { world, dream, net, say: (t) => net.say(t) };
+window.dreamscape = { world, dream, net, ui, say: (t) => net.say(t) };
