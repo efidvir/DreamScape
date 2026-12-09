@@ -49,6 +49,11 @@ attribute float aMove;
 uniform float uLive;
 uniform vec3 uBowl;
 #endif
+#ifdef MORPH
+attribute vec3 aFrom;
+attribute float aFromSize;
+uniform float uFromA, uFromLit;
+#endif
 void main(){
   // a thing the dreamer has not understood yet stays loose, blurred and faint
   float unknown = 1.0 - uKnown;
@@ -62,6 +67,13 @@ void main(){
   float breathe = 1.0, longer = 1.0;
   vec3 wdir = mat3(modelMatrix) * aDir;
   vec3 paint = aColor;
+  float sz = aSize, selfLit = uSelfLit, gatherLoose = 0.5;
+#ifdef MORPH
+  // a sketch turning into its painting: each stroke leaves the place, colour, size and light of
+  // a sketch stroke for its own, so the sketch itself becomes the painting
+  paint = mix(aFrom, aColor, k); sz = mix(aFromSize, aSize, k); selfLit = mix(uFromLit, uSelfLit, k);
+  gatherLoose = 0.06;
+#endif
 #ifdef SEA
   // strokes travel with the wind across a window round the dreamer, ride the waves, whiten
   // on the crests and flash where they mirror the sun
@@ -120,7 +132,7 @@ void main(){
   // drift: the haze of the dream loosens every shape
   // most particles hold their shape; a few drift far, like dust lifting off
   float stray = 0.35 + 2.8 * aSeed * aSeed * aSeed * aSeed;
-  float amp = (0.02 + 0.22 * uHaze * uWander + 0.22 * unknown) * stray + (1.0 - k) * 0.5;
+  float amp = (0.02 + 0.22 * uHaze * uWander + 0.22 * unknown) * stray + (1.0 - k) * gatherLoose;
   vec3 q = wp.xyz * 0.8 + vec3(uTime * 0.13, -uTime * 0.09, uTime * 0.07) + aSeed * 9.0;
   wp.xyz += (vec3(dn(q), dn(q + 11.3), dn(q + 27.1)) - 0.5) * 2.0 * amp;
   // boil: like a hand-painted film, each stroke shifts and turns a little a few times a second
@@ -138,8 +150,8 @@ void main(){
   }
   vec4 mv = viewMatrix * wp;
   float depth = max(-mv.z, 0.05);
-  mv.xy += vec2(b1, b2) * uBoil * uSize * aSize * 0.3;
-  float px = uSize * aSize * projectionMatrix[1][1] * 0.5 * uViewH / depth;
+  mv.xy += vec2(b1, b2) * uBoil * uSize * sz * 0.3;
+  float px = uSize * sz * projectionMatrix[1][1] * 0.5 * uViewH / depth;
   gl_Position = projectionMatrix * mv;
   // attention: what lies outside it melts away, as things do in a dream
   vec2 ndc = gl_Position.xy / max(gl_Position.w, 1e-3);
@@ -182,10 +194,13 @@ void main(){
   vA = (0.2 + 0.8 * k) / (1.0 + coc * 3.0) * (1.0 - fog) * tw * nearFade;
 #else
   vec3 lit = albedo * (uLight * shade + 0.22 + sparkle * 0.9) + aGlow * 0.6;
-  vCol = mix(mix(lit, own + aGlow * 0.3, uSelfLit) + extra, uFogColor, fog * 0.85);
+  vCol = mix(mix(lit, own + aGlow * 0.3, selfLit) + extra, uFogColor, fog * 0.85);
   vA = (0.25 + 0.75 * k) / (1.0 + coc * 2.5) * (1.0 - fog * 0.3) * nearFade;
 #endif
   vA *= (1.0 - aFade) * (1.0 - 0.35 * outside) * (1.0 - 0.3 * unknown) * breathe;
+#ifdef MORPH
+  vA *= mix(uFromA, 1.0, k) / (0.25 + 0.75 * k);   // as dense as the sketch at first, fully there at last
+#endif
 }`;
 
 const FS = `
@@ -580,6 +595,66 @@ export function reliefCloud(img, size, opts = {}) {
   const pts = new THREE.Points(geo, paintMaterial(size / P.W, 0.5, { selfLit: opts.selfLit ?? 0.8, dof: 0.55 }));
   pts.frustumCulled = false; pts.renderOrder = 3; pts.userData.relief = true;
   return pts;
+}
+
+// The sketch becomes the painting: every painted stroke starts where a sketch stroke near its
+// own place is, in that stroke's colour, size and light, and glides to its place in the
+// painting as the picture forms (uForm). src holds the sketch's strokes in world space:
+// { p: positions, c: colours, s: sizes, lit: how self-lit they are, n }.
+export function morphFrom(pts, src, shared = new Set()) {
+  const m = pts.material, geo = pts.geometry;
+  m.defines = { ...m.defines, MORPH: '' };
+  m.uniforms.uFromA = { value: 1 }; m.uniforms.uFromLit = { value: src.lit ?? 0 };
+  m.needsUpdate = true;
+  const N = geo.attributes.position.count;
+  m.uniforms.uFromA.value = Math.min(1, Math.max(0.15, src.n / Math.max(1, N)));
+  if (shared.has(geo)) return;                      // a twin: the strokes are already set
+  shared.add(geo);
+  pts.updateMatrixWorld(true);
+  const inv = pts.matrixWorld.clone().invert(), v = new THREE.Vector3();
+  const lp = new Float32Array(src.n * 3);
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let j = 0; j < src.n; j++) {
+    v.set(src.p[j * 3], src.p[j * 3 + 1], src.p[j * 3 + 2]).applyMatrix4(inv);
+    lp[j * 3] = v.x; lp[j * 3 + 1] = v.y; lp[j * 3 + 2] = v.z;
+    lo = [Math.min(lo[0], v.x), Math.min(lo[1], v.y), Math.min(lo[2], v.z)];
+    hi = [Math.max(hi[0], v.x), Math.max(hi[1], v.y), Math.max(hi[2], v.z)];
+  }
+  // the sketch's strokes in a grid of small cells, to find one near each painted stroke
+  const cell = Math.max(1e-3, Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 12);
+  const key = (x, y, z) => (x + 512) + (y + 512) * 1024 + (z + 512) * 1048576;
+  const at = (q, d) => Math.floor((q - lo[d]) / cell);
+  const grid = new Map();
+  for (let j = 0; j < src.n; j++) {
+    const kk = key(at(lp[j * 3], 0), at(lp[j * 3 + 1], 1), at(lp[j * 3 + 2], 2));
+    let list = grid.get(kk); if (!list) grid.set(kk, list = []);
+    list.push(j);
+  }
+  const target = geo.attributes.position.array, scatter = geo.attributes.aScatter.array;
+  const from = new Float32Array(N * 3), fromSize = new Float32Array(N);
+  const uSize = m.uniforms.uSize.value || 1;
+  let seed = 97;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < N; i++) {
+    const cx = at(target[i * 3], 0), cy = at(target[i * 3 + 1], 1), cz = at(target[i * 3 + 2], 2);
+    let pick = -1;
+    for (let r = 0; r <= 6 && pick < 0; r++) {        // the nearest ring of cells with strokes in it
+      const found = [];
+      for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(dz)) !== r) continue;
+        const list = grid.get(key(cx + dx, cy + dy, cz + dz));
+        if (list) found.push(list);
+      }
+      if (found.length) { const list = found[Math.floor(rnd() * found.length)]; pick = list[Math.floor(rnd() * list.length)]; }
+    }
+    if (pick < 0) pick = Math.floor(rnd() * src.n);
+    scatter[i * 3] = lp[pick * 3]; scatter[i * 3 + 1] = lp[pick * 3 + 1]; scatter[i * 3 + 2] = lp[pick * 3 + 2];
+    from[i * 3] = src.c[pick * 3]; from[i * 3 + 1] = src.c[pick * 3 + 1]; from[i * 3 + 2] = src.c[pick * 3 + 2];
+    fromSize[i] = src.s[pick] / uSize;
+  }
+  geo.attributes.aScatter.needsUpdate = true;
+  geo.setAttribute('aFrom', new THREE.BufferAttribute(from, 3));
+  geo.setAttribute('aFromSize', new THREE.BufferAttribute(fromSize, 1));
 }
 
 // The same painting again for another member of a group (shares the strokes).

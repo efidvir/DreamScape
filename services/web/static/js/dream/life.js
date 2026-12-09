@@ -98,6 +98,7 @@ export class Life {
       return;
     }
     who.act(does, to === who ? null : to, t, 24);
+    if (this.world.onAct) this.world.onAct(who, does);
     // A being going its own way walks off and is gone from the dream (it may come back later).
     if (does === 'leave') who.leaving = t + 9;
     this.last = who.id;

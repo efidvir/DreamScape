@@ -21,6 +21,7 @@ so every effect has to be cheap.
 | `waves.js`, `sea.js` | the living sea: Gerstner waves shared by the surface shader, the strokes riding it and the spray |
 | `settings.js`, `things.js`, `flora.js` | the shapes of places and things, built from a seeded `rng` (the `bedroom` at dawn is where the dreamer wakes) |
 | `life.js` | what happens between turns: beats from the director or invented, acted out by `Entity.act` / `_goal` / `reveal` |
+| `../soundscape.js` | the dream's sounds, all synthesised: the bed of sound, bells for the riddles, and each being's voice placed where it is (`voiceOf` picks it from the label and the kind) |
 
 ## Rules
 
@@ -48,6 +49,7 @@ so every effect has to be cheap.
 - **Sun and moon**: `dreamU.uSunDir` / `uSunColor` follow the time of day (`SUN` in `world.js`); water glitter uses the reflection vector, sky disc in the sky shader. Fade glitter near the camera to keep it soft.
 - **A layer look**: palette changes in `World._layerLook`, screen effects as a uniform of `DreamShader` set in `DreamRenderer.step`, camera changes in `step` from `this.layer`.
 - **A new action** (something a being or thing does between turns): add it to the director's `vocab.ACTIONS` and prompt, to `MOVING` in `life.js` if it moves, and to `Entity._goal` (where it goes) or `Entity.act` (how it changes).
+- **A sketch becoming its painting**: when a painting arrives while the sketch is on screen, `Entity._sketchStrokes` collects the sketch's strokes and `morphFrom` starts every painted stroke at a nearby one (its place in `aScatter`, its colour, size and light in `aFrom`, `aFromSize`, `uFromLit`, under `#define MORPH`), so the gather (`uForm`) glides the sketch into the painting.
 - **Trompe-l'oeil**: `Entity.reveal` scatters strokes along their sight lines from a viewpoint (`uAnaV`, `uAnaK`); the camera goes there with `frameFrom` and the thing snaps together.
 - **Between stages**: `World.passage` (on `passage` in the beats) turns toward the beacon, and `DreamRenderer.passage` rushes the camera in, widens the lens and floods the screen white-gold for a few seconds while the new stage's look comes in.
 - **The ending**: retrospect floats the album's paintings in an arc beside the dreamer (`_memories`); the gathering bursts festive lights in the sky; at the end `UI.postcard` draws the album and the last words on a canvas the player can keep.

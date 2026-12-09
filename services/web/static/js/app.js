@@ -20,7 +20,8 @@ const chosenLang = () => $('lang').value;
 const dream = new DreamRenderer($('dream'));
 const world = new World(dream);
 dream.world = world;
-dream.start((t, dt) => world.update(t, dt));
+dream.start((t, dt) => { world.update(t, dt); if (sound.scape) sound.scape.tick(world, dream.camera, t); });
+world.onAct = (who) => { if (sound.scape) sound.scape.act(who); };       // what the dream does is heard
 sound.onLevel = (voice, mic) => { world.setVoice(voice); ui.setMicLevel(mic); };
 
 // Session: one dream per browser until "new dream". The id works on any address, a LAN one
@@ -73,8 +74,9 @@ net.on('status', (m) => { ui.setStatus(m.services); ui.waking(m.services); })
   // The quiet minute: what happens next by itself, and the dream's quest.
   .on('beats', (m) => {
     world.life.plan(m.next); ui.quest(m.quest, m.progress, m.steps, m.fulfilled);
-    if (m.stage) world.setArc(m.stage);
+    if (m.stage) { world.setArc(m.stage); sound.setStage(m.stage); }
     if (m.tension) world.setTension(m.tension);
+    if (sound.scape) sound.scape.cue(m);                // a bell when a riddle becomes clear
     if (m.passage) world.passage();                     // a door of light into the next layer
     if (typeof m.act === 'number' && m.act !== shownAct) { shownAct = m.act; ui.act(m.act); }
   });
@@ -143,4 +145,4 @@ $('fin-again').addEventListener('click', newDream);
 window.addEventListener('keydown', (e) => { if (e.key === 'F2') $('timings').hidden = !$('timings').hidden; });
 
 // Handy for testing from the console: dreamscape.say('you are a fairy').
-window.dreamscape = { world, dream, net, ui, say: (t) => net.say(t) };
+window.dreamscape = { world, dream, net, ui, sound, say: (t) => net.say(t) };

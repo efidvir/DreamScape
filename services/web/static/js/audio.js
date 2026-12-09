@@ -1,5 +1,8 @@
 // Sound: microphone capture, the dreamer's voice (with a level meter that makes the
-// dreamer glow as it speaks), a browser-voice fallback, and a soft ambient drone.
+// dreamer glow as it speaks), a browser-voice fallback, a soft ambient drone, and the dream's
+// other sounds (soundscape.js).
+import { Soundscape } from './soundscape.js';
+
 export class Sound {
   constructor() {
     this.ctx = null; this.level = 0; this.micLevel = 0; this.muted = false;
@@ -15,6 +18,7 @@ export class Sound {
       this.analyser = this.ctx.createAnalyser(); this.analyser.fftSize = 512; this.analyser.connect(this.master);
       this.buf = new Uint8Array(this.analyser.fftSize);
       this.ambient = new Ambient(this.ctx, this.master);
+      this.scape = new Soundscape(this.ctx, this.master);
       this._meter();
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
@@ -64,6 +68,7 @@ export class Sound {
     const src = this.ctx.createBufferSource(); src.buffer = audio; src.connect(this.analyser);
     src.onended = () => this._next(); this.playing = src;
     this.ambient && this.ambient.duck(audio.duration);
+    this.scape && this.scape.duck(audio.duration);
     src.start();
   }
 
@@ -115,6 +120,7 @@ export class Sound {
   }
 
   setPlace(kind, time) { if (this.ambient) this.ambient.setPlace(kind, time); }
+  setStage(stage) { if (this.ambient) this.ambient.setMood(['whitespace', 'gathering', 'awakening'].includes(stage)); if (this.scape) this.scape.setStage(stage); }
 }
 
 // A quiet, slowly shifting drone plus wind; each place tunes it differently.
@@ -137,13 +143,31 @@ class Ambient {
     const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 400; bp.Q.value = 0.6;
     noise.connect(bp).connect(this.wind).connect(this.filter); noise.start();
     const wl = ctx.createOscillator(); wl.frequency.value = 0.07; const wlg = ctx.createGain(); wlg.gain.value = 260; wl.connect(wlg).connect(bp.frequency); wl.start();
+    // a slow, mysterious chord that breathes in and out, each of its voices in its own time
+    this.pad = [110, 130.81, 164.81, 246.94].map((f, i) => {
+      const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.detune.value = (i - 1.5) * 5;
+      const g = ctx.createGain(); g.gain.value = 0.016; o.connect(g).connect(this.filter); o.start();
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 0.019 + i * 0.011;
+      const lg = ctx.createGain(); lg.gain.value = 0.016; lfo.connect(lg).connect(g.gain); lfo.start();
+      return o;
+    });
+    this.base = 55; this.bright = false;
     this.gain.gain.setTargetAtTime(0.06, ctx.currentTime, 3);
   }
+
+  // The chord: a minor third through the journey, a major one in the void and at the end.
+  _tunePad(t) {
+    const r = this.base / 55, third = this.bright ? 138.59 : 130.81;
+    [110, third, 164.81, 246.94].forEach((f, i) => this.pad[i].frequency.setTargetAtTime(f * r, t, 5));
+  }
+
+  setMood(bright) { if (bright !== this.bright) { this.bright = bright; this._tunePad(this.ctx.currentTime); } }
 
   setPlace(kind, time) {
     const t = this.ctx.currentTime;
     const base = { space: 41.2, moon: 46.2, underwater: 49, cave: 51.9, void: 55, city: 61.7, desert: 58.3, ocean: 55, clouds: 65.4 }[kind] || 55;
     this.oscs[0].frequency.setTargetAtTime(base, t, 4); this.oscs[1].frequency.setTargetAtTime(base * 1.4983, t, 4); this.oscs[2].frequency.setTargetAtTime(base * 2.0, t, 4);
+    this.base = base; this._tunePad(t);
     this.filter.frequency.setTargetAtTime(kind === 'underwater' ? 320 : kind === 'space' ? 450 : time === 'day' ? 1100 : 700, t, 3);
     this.wind.gain.setTargetAtTime({ space: 0.02, moon: 0.03, underwater: 0.12, cave: 0.1, ocean: 0.5, mountains: 0.45, snow: 0.4, desert: 0.35 }[kind] ?? 0.25, t, 3);
   }

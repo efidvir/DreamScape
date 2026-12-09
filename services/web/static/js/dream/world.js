@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { BUILDERS, GROUND_KINDS, SKY_KINDS, wisp, guessKind } from './things.js';
 import { buildSetting, palette } from './settings.js';
-import { pointify, dreamU, imageCloud, reliefCloud, reliefTwin, paintedSurround } from './points.js';
+import { pointify, dreamU, imageCloud, reliefCloud, reliefTwin, paintedSurround, morphFrom } from './points.js';
 import { Life, MOVING } from './life.js';
 import { rng, color, collectFade, applyFade, disposeDeep, Particles, mistTex, softDot, snoise, glowSprite, sparkleTex, dreamClock } from './kit.js';
 
@@ -182,6 +182,36 @@ class Entity {
     this.shapeUntil = 0; this.spinRate = 0; this.glow = 0; this.glowGoal = 0; this.wobble = 0; this.wobbleGoal = 0;
   }
 
+  // The sketch's strokes where they are now, in world space, with their colours, sizes and
+  // light: where the painting's strokes start from (see morphFrom).
+  _sketchStrokes(max = 30000) {
+    const clouds = [];
+    for (const r of [this.root, ...this.b.world]) r.traverse((o) => {
+      if (o.isPoints && !o.userData.relief && o.visible && o.material && o.material.userData.dreamPoints
+          && o.geometry.attributes.aColor && o.geometry.attributes.aSize) clouds.push(o);
+    });
+    let total = 0;
+    for (const o of clouds) total += o.geometry.attributes.position.count;
+    const step = Math.max(1, Math.ceil(total / max)), n = Math.ceil(total / step) + 8;
+    const p = new Float32Array(n * 3), c = new Float32Array(n * 3), s = new Float32Array(n);
+    const v = new THREE.Vector3(), col = new THREE.Color();
+    let k = 0, lit = 0, w = 0;
+    for (const o of clouds) {
+      const g = o.geometry, pos = g.attributes.position, ac = g.attributes.aColor, as = g.attributes.aSize;
+      const u = o.material.userData.dreamPoints;
+      o.updateMatrixWorld(true);
+      lit += u.uSelfLit.value * pos.count; w += pos.count;
+      for (let i = 0; i < pos.count && k < n; i += step, k++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+        col.fromBufferAttribute(ac, i).lerp(u.uTint.value, u.uTintAmt.value);
+        p[k * 3] = v.x; p[k * 3 + 1] = v.y; p[k * 3 + 2] = v.z;
+        c[k * 3] = col.r; c[k * 3 + 1] = col.g; c[k * 3 + 2] = col.b;
+        s[k] = u.uSize.value * as.getX(i);
+      }
+    }
+    return { p, c, s, n: k, lit: w ? lit / w : 0 };
+  }
+
   retint(c) {
     if (!c) return;
     if (this.isSelf) c = notTooPale(c);
@@ -315,14 +345,16 @@ class Entity {
     for (const p of this.pictures) p.u.uKnown.value = this.known;
     this._anamorph(t);
     if (this.pictureFade > 0) {
-      this.pictureFade = Math.min(1, this.pictureFade + dt / 3.5);
+      this.pictureFade = Math.min(1, this.pictureFade + dt / (this.morphing ? 5 : 3.5));
       const k = ease(this.pictureFade);
-      // the painting becomes the thing; its sketch stays only as a faint aura
-      const keep = this.pictureRelief ? 0.93 : 0.82;
-      for (const f of this.fades) for (const m of f.points) m.userData.dreamPoints.uOpacity.value *= 1 - keep * k;
+      // the painting becomes the thing; its sketch stays only as a faint aura. While the sketch
+      // turns into the painting, the painting's strokes take its place at once.
+      const keep = this.pictureRelief ? 0.93 : 0.82, gone = this.morphing ? Math.min(1, this.pictureFade * 10) : k;
+      for (const f of this.fades) for (const m of f.points) m.userData.dreamPoints.uOpacity.value *= 1 - keep * gone;
       const cam = this.world.dream.camera, q = new THREE.Quaternion();
       for (const p of this.pictures) {
-        p.u.uForm.value = k * e; p.u.uOpacity.value = Math.min(1, k * e * 1.4) * (0.8 + 0.2 * flicker);
+        p.u.uForm.value = k * e;
+        p.u.uOpacity.value = (this.morphing ? e : Math.min(1, k * e * 1.4)) * (0.8 + 0.2 * flicker);
         p.u.uWander.value = (p.relief ? 0.4 : 0.7) * (0.6 + 1.4 * (1 - flicker));
         p.holder.parent.getWorldQuaternion(q);
         if (!p.relief) { p.holder.quaternion.copy(q.invert().multiply(cam.quaternion)); continue; }
@@ -334,6 +366,18 @@ class Entity {
         const off = Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw));
         p.yaw += Math.abs(off) > 0.4 ? off - Math.sign(off) * 0.4 : off * Math.min(1, dt * 0.2);
         p.holder.quaternion.copy(q.invert().multiply(_yq.setFromAxisAngle(_Y, p.yaw)));
+      }
+      if (this.morphPending) {       // the painting now faces its way: its strokes leave the sketch's
+        this.morphPending = false;
+        const src = this._sketchStrokes(), shared = new Set();
+        if (src.n > 50) {
+          for (const p of this.pictures) {
+            if (!p.relief) continue;
+            p.holder.updateMatrixWorld(true);
+            for (const pts of p.holder.children) if (pts.isPoints) morphFrom(pts, src, shared);
+          }
+          this.morphing = true;
+        }
       }
     }
     this.root.visible = this.fade > 0.001;
@@ -866,6 +910,10 @@ export class World {
         ent.pictures.push({ holder, u: pts.material.userData.dreamPoints, relief });
       }
       ent.pictureFade = 0.0001; ent.pictureRelief = relief;
+      // a sketch already on screen turns into the painting (see Entity.update); one that has
+      // barely appeared simply gives way to it
+      ent.morphPending = relief && ent.fade > 0.3 && ent.pictures.length > 0;
+      ent.morphing = false;
     };
     img.src = url;
   }
