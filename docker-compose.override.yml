@@ -1,6 +1,7 @@
 # Live code: Docker Compose reads this file together with docker-compose.yml.
 # The services run their code straight from this folder and restart themselves when a
-# file changes (polling, because Windows folders send no change events into containers).
+# file changes (polling once a second, because Windows folders send no change events into
+# containers).
 # Page files (HTML, CSS, JavaScript) apply on the next page reload.
 # Ollama also answers on http://127.0.0.1:11435 (this computer only) for tuning prompts.
 # Delete this file to run only the code baked into the images.
@@ -8,6 +9,7 @@
 x-live: &live
   PYTHONDONTWRITEBYTECODE: "1"
   WATCHFILES_FORCE_POLLING: "true"
+  WATCHFILES_POLL_DELAY_MS: "1000"
 
 services:
   web:

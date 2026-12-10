@@ -72,8 +72,9 @@ FALLBACK_LINES = set(prompt.FALLBACK.values())
 STARTED = time.time()
 SCHEMAS = {True: turn_schema(pictures=True), False: turn_schema(pictures=False)}
 llm = Ollama(OLLAMA_URL, LLM_MODEL,
-             # Kept loaded while the game runs (the watchdog reloads it if Ollama restarts).
-             keep_alive=os.environ.get("LLM_KEEP_ALIVE", "-1"),
+             # Loaded while someone plays (the watchdog reloads it if Ollama restarts); ten
+             # minutes after the last player leaves it frees the graphics card. -1 keeps it.
+             keep_alive=os.environ.get("LLM_KEEP_ALIVE", "10m"),
              num_ctx=int(os.environ.get("LLM_NUM_CTX", "8192")),
              temperature=float(os.environ.get("LLM_TEMPERATURE", "0.8")),
              timeout=float(os.environ.get("LLM_TIMEOUT", "90")),
@@ -156,6 +157,8 @@ def _load(session_id: str):
 
 async def _wait_ready(timeout: float) -> bool:
     deadline = time.monotonic() + timeout
+    if llm.state == "resting":          # someone came back: the model wakes
+        llm.touch()
     while llm.state != "ready":
         if time.monotonic() >= deadline:
             return False
@@ -211,8 +214,12 @@ def _payload(sess, reply: str, extra: dict | None = None) -> dict:
 
 
 @app.get("/healthz")
-async def healthz():
-    status = {"ready": "ok", "error": "error"}.get(llm.state, "loading")
+async def healthz(players: int = 0):
+    """The heartbeat; the web passes how many dreamers are playing, so the model rests while
+    nobody plays and wakes when someone comes. A resting storyteller still takes turns."""
+    if players > 0:
+        llm.touch()
+    status = {"ready": "ok", "resting": "ok", "error": "error"}.get(llm.state, "loading")
     return {"service": "director", "status": status, "ready": llm.state == "ready",
             "state": llm.state, "detail": llm.detail,
             "model": llm.model, "progress": llm.progress, "sessions": store.count(),
@@ -262,7 +269,8 @@ async def debug_loaded():
 @app.post("/debug/unload")
 async def debug_unload(body: PullIn):
     """Free a trial model's memory. The game's own model comes back on the watchdog's
-    next look once the trial hold is over (or at once if it is the one being unloaded)."""
+    next look once the trial hold is over (or at once if it is the one being unloaded),
+    as long as someone is playing."""
     await llm.unload(body.model)
     if body.model == llm.model:
         llm.hold_until = 0

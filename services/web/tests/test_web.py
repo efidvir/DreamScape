@@ -33,6 +33,8 @@ def ndjson(final: dict) -> httpx.Response:
 def fake_backend(request: httpx.Request) -> httpx.Response:
     path, host = request.url.path, request.url.host
     if path == "/healthz":
+        if host == "director":
+            STATE.setdefault("probes", []).append(dict(request.url.params))
         if host == "voice":
             return httpx.Response(200, json={"status": "ok", "stt": {"state": "ready"},
                                              "tts": {"state": "ready"}})
@@ -96,6 +98,27 @@ def _until(ws, kind, limit=40):
         if m["type"] == kind:
             return m
     raise AssertionError(f"no {kind} in {seen}")
+
+
+def test_heartbeat_tells_the_storyteller_when_a_dream_is_open(client):
+    import time
+    STATE["probes"] = []
+    with client.websocket_connect("/ws") as ws:
+        ws.receive_json()                          # the first status
+        for _ in range(100):
+            if any(p.get("players") == "1" for p in STATE["probes"]):
+                break
+            time.sleep(0.02)
+        assert any(p.get("players") == "1" for p in STATE["probes"])
+        for c in main.clients:                     # left open for an hour with nothing said
+            c.last_turn_at -= 3600
+        assert main.players() == 0
+    STATE["probes"] = []
+    for _ in range(100):                           # the page closed: nobody plays
+        if any(p.get("players") == "0" for p in STATE["probes"]):
+            break
+        time.sleep(0.02)
+    assert any(p.get("players") == "0" for p in STATE["probes"])
 
 
 def test_typed_turn_flows_to_scene_reply_and_voice(client):

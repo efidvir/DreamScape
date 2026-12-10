@@ -67,7 +67,7 @@ The craft comes from interactive drama, tabletop play and Superliminal ([about t
 
 You need Docker Desktop (WSL 2 backend), an NVIDIA driver with WSL support, and about 15 GB of free disk for images and models.
 
-On Windows, double-click **start.bat**: it builds and starts every container, then opens the page once it answers. From a terminal:
+On Windows, double-click **start.bat**: it starts Docker Desktop if it is not running yet (after a restart of the computer, say), builds and starts every container, then opens the page once it answers. From a terminal:
 
 ```powershell
 copy .env.example .env        # optional: every setting has a default
@@ -76,7 +76,7 @@ docker compose up -d --build
 
 Open **http://localhost**. The first start downloads the models (Gemma 4 E4B ≈ 6.6 GB, Whisper turbo ≈ 1.6 GB, and the BlueTTS bundle ≈ 0.7 GB). Until they are ready, the page lists what is still loading with its progress, and anything you say or type waits and is answered as soon as the storyteller is ready. The dots in the top corner show each service's heartbeat; hover for details such as tokens per second.
 
-After every start the storyteller runs one short warm-up turn, exactly like a real one, so your first turn is as quick as the rest. The first start after the Ollama container is created also compiles GPU code, which makes the first ten minutes or so of play slower; the compiled code is kept in the `ollama` volume for every start after that.
+After every start, and whenever its model wakes, the storyteller runs one short warm-up turn, exactly like a real one, so your first turn is as quick as the rest. The first start after the Ollama container is created also compiles GPU code, which makes the first ten minutes or so of play slower; the compiled code is kept in the `ollama` volume for every start after that.
 
 Browsers allow the microphone only on `localhost` or over HTTPS, so speak to the dream from the laptop itself; from another device on the network you can still type. Press F2 to see how long each turn took (speech-to-text, storyteller, voice).
 
@@ -118,7 +118,7 @@ docker compose down                     # stop (models and dreams stay in volume
 | The 3D dream in the browser | GPU | 0.3 GB |
 | The painter (SD-Turbo, depth, matting) | processor, or a second machine's GPU | none (about 6 GB of memory) |
 
-Measured together on the RTX 4070 Laptop: 7.7 of 8.2 GB in use, so there is room for the game but not for another big GPU program next to it. `LLM_MODEL=gemma3:4b` in `.env` frees a gigabyte (6.6 GB in use) at the cost of plainer Hebrew and slower answers. If you already run Ollama on Windows, set `OLLAMA_URL=http://host.docker.internal:11434` in `.env` and the container uses it.
+Measured together on the RTX 4070 Laptop: 7.7 of 8.2 GB in use, so there is room for the game but not for another big GPU program next to it. While nobody plays (no dream page open, or nothing said for ten minutes) the storyteller's model leaves the graphics card ten minutes later and frees its 4.7 GB; it comes back within seconds when a dream opens or you speak. `LLM_MODEL=gemma3:4b` in `.env` frees a gigabyte (6.6 GB in use) at the cost of plainer Hebrew and slower answers. If you already run Ollama on Windows, set `OLLAMA_URL=http://host.docker.internal:11434` in `.env` and the container uses it.
 
 The dream page shares the graphics card with the storyteller, so while an answer is being written it draws 30 frames a second, and it keeps a full 60 the rest of the time.
 
@@ -137,6 +137,7 @@ The dream page shares the graphics card with the storyteller, so while an answer
 | `TTS_GPU_MB` | `900` | Video memory the GPU voice may use |
 | `LLM_NUM_CTX` | `8192` | The storyteller's context in tokens: its instructions, examples, the dream so far and its answer. Each prompt is shortened to fit (older lines of the conversation go first), so a smaller value still works with less memory of the story; 8192 costs about 60 MB of video memory more than 4096 |
 | `LLM_NUM_THREAD` | `0` | Processor threads for the parts of the model that run on the CPU (0: Ollama decides) |
+| `LLM_KEEP_ALIVE` | `10m` | How long the storyteller's model stays in the graphics card once nobody plays (`-1`: always) |
 | `IMAGERY_DEVICE` | `cpu` | Where the paintings are made on this machine: `cpu` keeps the graphics card for the storyteller and the voices (a thing takes a few seconds, a place a little longer); `cuda` for a card with 3 GB to spare, together with `IMAGERY_TORCH=cu126` (a 5 GB larger image) |
 | `IMAGERY_THREADS` | `0` | Processor threads for painting (0: half the processors, less two). Painting runs at a lower priority than everything else |
 | `IMAGERY_URL` | `http://imagery:9030` | Set it empty to turn the paintings off (with `IMAGERY_LOCAL=0`, the painter stays idle) |

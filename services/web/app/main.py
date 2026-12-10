@@ -206,8 +206,10 @@ class Monitor:
 
     async def _probe(self, name: str, url: str) -> dict:
         t0 = time.perf_counter()
+        # The storyteller keeps its model in the graphics card only while someone plays.
+        params = {"players": players()} if name == "director" else None
         try:
-            r = await http.get(f"{url}/healthz", timeout=2.5)
+            r = await http.get(f"{url}/healthz", params=params, timeout=2.5)
             r.raise_for_status()
             body = r.json()
             body["latency_ms"] = round(1000 * (time.perf_counter() - t0))
@@ -237,6 +239,14 @@ class Monitor:
                 c.kick()
             await asyncio.sleep(HEARTBEAT_S)
 
+    async def wake_director(self):
+        """The player speaks to a resting storyteller: its model starts loading at once, while
+        the words are still being heard."""
+        try:
+            await http.get(f"{DIRECTOR_URL}/healthz", params={"players": 1}, timeout=2.5)
+        except Exception:  # noqa: BLE001 - the turn itself wakes it too
+            pass
+
     def snapshot(self) -> dict:
         return {k: {kk: v.get(kk) for kk in ("status", "detail", "progress", "stt", "tts", "model",
                                              "tokens_per_s", "last_latency_s", "workers")
@@ -250,6 +260,13 @@ def _sub(d: dict):
 
 monitor = Monitor()
 clients: set["Dreamer"] = set()
+
+
+def players() -> int:
+    """Dreamers playing now: a page opened or spoken to within the last DIRECT_IDLE_MAX_S. A
+    page left open longer rests like its dream, and so does the storyteller's model."""
+    now = time.time()
+    return sum(1 for c in clients if now - c.last_turn_at < DIRECT_IDLE_MAX_S)
 
 
 async def broadcast(msg: dict):
@@ -373,6 +390,8 @@ class Dreamer:
         self.stop_directing()               # the player's words come first
         await tell_writing()
         self.last_turn_at = time.time()
+        if monitor.status.get("director", {}).get("state") == "resting":
+            asyncio.create_task(monitor.wake_director())
         t0 = time.perf_counter()
         timings = {}
         self.clip_log = []

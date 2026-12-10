@@ -299,6 +299,93 @@ def test_watchdog_reloads_a_model_ollama_dropped(monkeypatch):
     assert len(prepared) >= 2 and "/api/ps" in calls
 
 
+def test_keep_alive_reads_like_ollama():
+    from app.llm import keep_alive_seconds
+    assert keep_alive_seconds(-1) is None and keep_alive_seconds("-1m") is None
+    assert keep_alive_seconds(600) == 600 and keep_alive_seconds("10m") == 600
+    assert keep_alive_seconds("1h30m") == 5400 and keep_alive_seconds("45s") == 45
+    assert keep_alive_seconds("soon") is None       # not understood: it never rests
+    assert main.llm.rest_after == 600               # the game's default: ten minutes
+
+
+def _resting_llm(loaded, calls, prepared):
+    import httpx
+    from app.llm import Ollama
+
+    def backend(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.content) if request.content else None))
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json=loaded)
+        return httpx.Response(200, json={})
+
+    llm = Ollama("http://ollama:11434", "gemma4:e4b", keep_alive="10m")
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(backend))
+
+    async def fake_prepare(warm=None, schema=None):
+        prepared.append(1)
+        loaded["models"] = [{"name": "gemma4:e4b", "model": "gemma4:e4b"}]
+        llm.state, llm.sent_at = "ready", __import__("time").time()
+
+    llm.prepare = fake_prepare
+    return llm
+
+
+def test_model_rests_while_nobody_plays_and_wakes_for_a_player():
+    import asyncio
+    import time
+    loaded, calls, prepared = {"models": []}, [], []
+    llm = _resting_llm(loaded, calls, prepared)
+
+    async def run():
+        task = asyncio.create_task(llm.watch(None, every=0.01))
+        await asyncio.sleep(0.05)
+        assert len(prepared) == 1 and llm.state == "ready"
+        llm.present_at = time.time() - 60          # the last page closed a minute ago
+        loaded["models"] = []                      # ...and Ollama let the model go
+        await asyncio.sleep(0.05)
+        assert llm.state == "resting" and len(prepared) == 1
+        llm.touch()                                # a dream page opens
+        await asyncio.sleep(0.05)
+        assert len(prepared) == 2 and llm.state == "ready"
+        task.cancel()
+
+    asyncio.run(run())
+
+
+def test_model_stays_warm_while_someone_plays():
+    import asyncio
+    import time
+    loaded, calls, prepared = {"models": []}, [], []
+    llm = _resting_llm(loaded, calls, prepared)
+
+    async def run():
+        task = asyncio.create_task(llm.watch(None, every=0.01))
+        await asyncio.sleep(0.03)
+        llm.sent_at = time.time() - 400            # no request for almost seven minutes
+        llm.touch()                                # but the page is open
+        await asyncio.sleep(0.05)
+        task.cancel()
+
+    asyncio.run(run())
+    kept = [body for path, body in calls if path == "/api/generate"]
+    assert kept and kept[0]["keep_alive"] == "10m" and kept[0]["options"]["num_ctx"] == llm.num_ctx
+    assert len(prepared) == 1
+
+
+def test_heartbeat_with_players_wakes_a_resting_model(client):
+    main.llm.state = "resting"
+    main.llm.present_at = 0
+    try:
+        r = client.get("/healthz", params={"players": 1}).json()
+        assert r["status"] == "ok" and r["state"] == "resting"
+        assert main.llm.present() and main.llm._wake_asked
+        main.llm._wake_asked, main.llm.present_at = False, 0
+        client.get("/healthz")                     # the heartbeat with no page open
+        assert not main.llm.present() and not main.llm._wake_asked
+    finally:
+        main.llm.state, main.llm._wake_asked = "ready", False
+
+
 def test_the_dreamer_is_never_also_a_thing():
     from app.lexicon import nudge
     from app.schema import ThingSpec, TurnOutput

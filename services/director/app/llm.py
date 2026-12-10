@@ -1,4 +1,5 @@
-"""Thin async client for Ollama: pull the model if needed, keep it warm, ask for JSON."""
+"""Thin async client for Ollama: pull the model if needed, keep it warm while someone plays,
+ask for JSON."""
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +13,22 @@ import httpx
 log = logging.getLogger("director.llm")
 
 THINKING_MODELS = re.compile(r"qwen3|qwq|deepseek-r1|magistral|thinking|gpt-oss|gemma4|dictalm", re.I)
+# A player counts as here for this long after the last sign of them (the web reports open
+# dream pages every few seconds; a turn or a quiet minute counts too).
+PRESENT_S = 30.0
+_DURATION = re.compile(r"(\d+(?:\.\d+)?)(ms|s|m|h)")
+
+
+def keep_alive_seconds(keep_alive) -> float | None:
+    """Ollama's keep_alive in seconds: a number is seconds, "10m" or "1h30m" a duration.
+    None means the model stays loaded for good (a negative value, or one not understood)."""
+    if isinstance(keep_alive, (int, float)):
+        return None if keep_alive < 0 else float(keep_alive)
+    text = str(keep_alive).strip()
+    parts = _DURATION.findall(text)
+    if not parts or "".join(n + u for n, u in parts) != text:
+        return None
+    return sum(float(n) * {"ms": 0.001, "s": 1, "m": 60, "h": 3600}[u] for n, u in parts)
 
 
 class ContextFull(Exception):
@@ -44,6 +61,12 @@ class Ollama:
         self.last_prompt_tokens_per_s = None
         self.side_pulls: dict[str, dict] = {}     # model -> {"state", "progress", "detail"}
         self.hold_until = 0.0                     # the watchdog leaves Ollama alone until then
+        # While nobody plays the model leaves the graphics card: Ollama lets it go keep_alive
+        # after the last request, and the watchdog brings it back when a player shows up.
+        self.rest_after = keep_alive_seconds(self.keep_alive)    # None: it never rests
+        self.present_at = time.time()             # the last sign of a player (startup counts)
+        self.sent_at = 0.0                        # the last request that reset Ollama's timer
+        self._wake_asked = False
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5.0))
 
     async def close(self):
@@ -73,6 +96,7 @@ class Ollama:
                                               "keep_alive": self.keep_alive,
                                               "options": self._load_options()},
                                         timeout=600)
+                self.sent_at = time.time()
                 if warmup_messages:
                     self.detail = f"warming up {self.model}"
                     t0 = time.perf_counter()
@@ -88,13 +112,42 @@ class Ollama:
                 log.warning("model preparation failed: %s", self.detail)
                 await asyncio.sleep(10)
 
+    def touch(self) -> None:
+        """A player is here (an open dream page, a turn): the model should be in memory."""
+        self.present_at = time.time()
+        if self.state == "resting":
+            self._wake_asked = True
+
+    def present(self) -> bool:
+        """Whether someone plays now (always, for a model that never rests)."""
+        return self.rest_after is None or time.time() - self.present_at < PRESENT_S
+
+    async def _nap(self, every: float) -> None:
+        """The watchdog's pause between looks, cut short when a player wakes the model."""
+        end = time.monotonic() + every
+        while time.monotonic() < end and not self._wake_asked:
+            await asyncio.sleep(min(0.5, every))
+        self._wake_asked = False
+
+    async def _keep(self) -> None:
+        """Someone is playing: reset Ollama's timer before it lets the model go (between two
+        quiet minutes a player may say nothing for a long while)."""
+        if self.rest_after is None or time.time() - self.sent_at < self.rest_after / 2:
+            return
+        await self._client.post(f"{self.base_url}/api/generate",
+                                json={"model": self.model, "prompt": "", "keep_alive": self.keep_alive,
+                                      "options": self._load_options()}, timeout=60)
+        self.sent_at = time.time()
+
     async def watch(self, warmup_messages: list[dict] | None = None,
                     warmup_schema: dict | None = None, every: float = 10.0) -> None:
-        """Prepare, then keep watching: if Ollama restarts or drops the model, load and warm
-        it again before the next turn arrives, and say so in the heartbeat meanwhile."""
+        """Prepare, then keep watching: if Ollama restarts or drops the model while someone
+        plays, load and warm it again before the next turn arrives, and say so in the heartbeat
+        meanwhile. While nobody plays the model rests (out of the graphics card) until a player
+        shows up again."""
         await self.prepare(warmup_messages, warmup_schema)
         while True:
-            await asyncio.sleep(every)
+            await self._nap(every)
             if time.time() < self.hold_until:     # a model trial is using the GPU
                 continue
             try:
@@ -106,9 +159,23 @@ class Ollama:
                 loaded = {m.get("name") for m in r.json().get("models", [])} | \
                          {m.get("model") for m in r.json().get("models", [])}
                 if self.model in loaded or f"{self.model}:latest" in loaded:
+                    if self.state == "resting":   # loaded again by a request
+                        self.state, self.detail = "ready", self.model
+                    if self.present():
+                        try:
+                            await self._keep()
+                        except httpx.HTTPError as e:
+                            log.warning("could not keep %s warm (%s)", self.model, type(e).__name__)
+                    continue
+                if not self.present():
+                    if self.state != "resting":
+                        log.info("nobody is playing: %s rests until a dream opens", self.model)
+                        self.state, self.detail = "resting", "resting while nobody plays"
                     continue
                 log.warning("%s is no longer loaded in Ollama; loading it again", self.model)
             except Exception as e:  # noqa: BLE001
+                if not self.present():
+                    continue
                 log.warning("Ollama unreachable (%s); waiting for it", type(e).__name__)
             await self.prepare(warmup_messages, warmup_schema)
 
@@ -224,6 +291,8 @@ class Ollama:
     async def chat_json(self, messages: list[dict], schema: dict, max_tokens: int = 420,
                         temperature: float | None = None) -> dict:
         t0 = time.perf_counter()
+        self.touch()
+        self.sent_at = time.time()
         r = await self._client.post(f"{self.base_url}/api/chat",
                                     json=self._body(messages, schema, max_tokens, temperature))
         if r.is_error:
@@ -237,6 +306,9 @@ class Ollama:
         """Like chat_json, but yields the answer's text piece by piece as it is generated."""
         t0 = time.perf_counter()
         body = self._body(messages, schema, max_tokens, temperature, stream=True, model=model)
+        self.touch()
+        if body["model"] == self.model:
+            self.sent_at = time.time()
         async with self._client.stream("POST", f"{self.base_url}/api/chat", json=body) as r:
             if r.is_error:                  # Ollama says why in the body
                 await r.aread()
