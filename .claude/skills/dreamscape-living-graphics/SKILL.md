@@ -40,7 +40,7 @@ so every effect has to be cheap.
    - understanding (`uKnown` per material): a thing not yet understood stays loose, blurred and half-gathered, and comes clear as it is named (`change.named`), watched or acted on;
    - stages (`look.kind`): cubism (blocks that hang apart, `uCube`), doubles, dollhouse, blackout, tempest, depths, inversion, mirror, whitespace, retrospect, gathering and awakening each change the palette, the camera or the dream pass;
    - tension (`DreamRenderer.tense`, from the beats): the lens tightens as a stage's story rises and lets go with a warm bloom when it is released.
-5. **Budget.** Pixel ratio stays at 1 or below; frames are capped at 60, and at 30 while any answer is written or the page is in the background. Keep about 90k strokes or fewer on screen and one full-screen pass. The near sea is 7k strokes, 700 spray strokes and one 220x220 grid.
+5. **Budget.** Pixel ratio stays at 1 or below; frames are capped at 60, at 30 while any answer is written or the page is in the background, and at 15 once the player has been away for ten minutes (`DreamRenderer.away`; input and the dreamer's words call `wake`). Keep about 90k strokes or fewer on screen and one full-screen pass. The near sea is 7k strokes, 700 spray strokes and one 220x220 grid.
 
 ## Recipes
 

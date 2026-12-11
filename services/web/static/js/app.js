@@ -52,8 +52,8 @@ net.on('status', (m) => { ui.setStatus(m.services); ui.waking(m.services); })
     if ($('lang').value === 'auto' && m.lang) ui.setLang(m.lang);
     if (m.reply) ui.dreamer(m.reply);
   })
-  .on('transcript', (m) => ui.player(m.text))
-  .on('stage', (m) => { ui.stage(m.stage); world.setThinking(m.stage === 'dreaming' || m.stage === 'hearing'); if (m.stage === 'dreaming') ui.clearWaiting(); })
+  .on('transcript', (m) => { dream.wake(); ui.player(m.text); })
+  .on('stage', (m) => { dream.wake(); ui.stage(m.stage); world.setThinking(m.stage === 'dreaming' || m.stage === 'hearing'); if (m.stage === 'dreaming') ui.clearWaiting(); })
   .on('scene', (m) => {
     world.applyScene(m.scene, m);
     if (m.scene.setting) sound.setPlace(m.scene.setting.kind, m.scene.setting.time);
@@ -63,8 +63,8 @@ net.on('status', (m) => { ui.setStatus(m.services); ui.waking(m.services); })
       document.body.classList.add('finished'); $('fin').hidden = false; $('fin').classList.remove('gone');
     }, 12000);
   })
-  .on('reply', (m) => { ui.clearWaiting(); ui.dreamer(m.text); if ($('lang').value === 'auto' && m.lang) ui.setLang(m.lang); })
-  .on('audio', (m) => sound.play(m.url))
+  .on('reply', (m) => { dream.wake(); ui.clearWaiting(); ui.dreamer(m.text); if ($('lang').value === 'auto' && m.lang) ui.setLang(m.lang); })
+  .on('audio', (m) => { dream.wake(); sound.play(m.url); })
   .on('speak', (m) => sound.speakFallback(m.text, m.lang, m.voice))
   .on('backdrop', (m) => world.setBackdrop(m.url, m.relief, m.place))
   .on('sprite', (m) => world.setSprite(m.id, m.url, m.relief))

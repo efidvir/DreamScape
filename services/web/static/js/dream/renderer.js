@@ -101,9 +101,19 @@ const DreamShader = {
     }`,
 };
 
+// A player who has not moved, typed, spoken or heard the dreamer for ten minutes is away: the
+// dream goes on at 15 frames a second until they come back, so a page left open stays light.
+const AWAY_MS = 10 * 60 * 1000;
+
 export class DreamRenderer {
   constructor(canvas) {
     this.canvas = canvas;
+    this.lastActive = performance.now();
+    const wake = () => this.wake();
+    for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus']) {
+      window.addEventListener(ev, wake, { passive: true });
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.wake(); });
     // The discrete GPU belongs to the storyteller and the voice; on a laptop with two GPUs the
     // soft particle dream runs fine on the integrated one.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'low-power' });
@@ -209,15 +219,18 @@ export class DreamRenderer {
   passage() { this.fx.passage = 1; this.flashColor.set('#fff3d8'); }
 
   // ------------------------------------------------------------------ loop
+  wake() { this.lastActive = performance.now(); }
+  away(now = performance.now()) { return now - this.lastActive > AWAY_MS; }
+
   start(onFrame) {
     let last = 0;
     this.renderer.setAnimationLoop((now) => {
       // A slow dream needs no more than 60 frames a second, even on a 144 Hz laptop screen.
       // While the storyteller writes an answer (to this page or to another one open on the
       // same machine), or the page waits behind another window, 30 are enough: the graphics
-      // card is the storyteller's.
+      // card is the storyteller's. With the player away, 15.
       const easy = (this.world && this.world.thinking) || this.storytellerBusy || !document.hasFocus();
-      const gap = easy ? 1000 / 30 - 2 : 1000 / 60 - 2;
+      const gap = this.away(now) ? 1000 / 15 - 2 : easy ? 1000 / 30 - 2 : 1000 / 60 - 2;
       if (now - last < gap) return;
       last = now;
       this.timer.update(now);

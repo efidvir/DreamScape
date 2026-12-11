@@ -120,7 +120,7 @@ docker compose down                     # stop (models and dreams stay in volume
 
 Measured together on the RTX 4070 Laptop: 7.7 of 8.2 GB in use, so there is room for the game but not for another big GPU program next to it. While nobody plays (no dream page open, or nothing said for ten minutes) the storyteller's model leaves the graphics card ten minutes later and frees its 4.7 GB; it comes back within seconds when a dream opens or you speak. `LLM_MODEL=gemma3:4b` in `.env` frees a gigabyte (6.6 GB in use) at the cost of plainer Hebrew and slower answers. If you already run Ollama on Windows, set `OLLAMA_URL=http://host.docker.internal:11434` in `.env` and the container uses it.
 
-The dream page shares the graphics card with the storyteller, so while an answer is being written it draws 30 frames a second, and it keeps a full 60 the rest of the time.
+The dream page shares the graphics card with the storyteller, so while an answer is being written it draws 30 frames a second, and it keeps a full 60 the rest of the time. After ten minutes with nothing from the player (no movement, typing or speech, and no answer from the dreamer) it goes on at 15 until they come back.
 
 ## Settings (`.env`)
 
@@ -215,7 +215,7 @@ Each service has its own tests: `cd services/<director|web|voice|imagery> && pip
 - More words are understood: whales, robots, owls, queens and princesses of somewhere, travel phrases ("takes you to", "יוצא החוצה") and places said with ב or ל ("בעננים").
 - The dream goes on between your words: a quiet director gives it a quest, gives each being a wish, and plans what happens next, and the page acts it out with moving beings, changing things and a travelling camera.
 - Beings follow the story from place to place: the storyteller and your words decide who comes along, and the rest stays behind.
-- The page draws at most 60 frames a second, and 30 while any answer is being written or while it waits behind another window, so a fast laptop screen leaves the graphics card to the storyteller.
+- The page draws at most 60 frames a second, and 30 while any answer is being written or while it waits behind another window, so a fast laptop screen leaves the graphics card to the storyteller. A page left open with the player away for ten minutes draws 15.
 - The dream is one journey in five acts and about thirteen stages, after Superliminal, from not knowing where you are to a joyful waking: a mystery in every stage, a beacon that shows the way, a door of light between stages, suspense that rises and is released, a celebration with everyone met, a keepsake and a postcard. You lead, and the dreamer stops ending every answer with a question.
 - The sea and the painted places keep moving, every place is new on every visit, and clarity follows the dreamer's attention and understanding.
 - The storyteller works in a context of 8192 tokens, and every prompt is fitted to the context, so a long dream keeps its quiet minutes; the logs of the web service and the storyteller are readable from the browser.
